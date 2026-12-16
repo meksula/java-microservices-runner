@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[test]'
+      - run: pytest -q
+
+  macos-app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Test JMRCore
+        working-directory: macos
+        run: swift test
+      - name: Build JMR.app
+        working-directory: macos
+        run: ./build-app.sh --portable
+      - name: Zip
+        working-directory: macos/dist
+        run: ditto -c -k --keepParent JMR.app JMR-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JMR-macos
+          path: macos/dist/JMR-macos.zip

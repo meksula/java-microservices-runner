@@ -25,8 +25,8 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 if [ ! -f "$MARK" ] || [ "$DIR/pyproject.toml" -nt "$MARK" ]; then
   echo "JMR: instaluję zależności…" >&2
-  "$VENV/bin/python" -m pip install -q --upgrade pip >/dev/null
-  "$VENV/bin/python" -m pip install -q -e "$DIR"
+  "$VENV/bin/python" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
+  "$VENV/bin/python" -m pip install -q -e "$DIR" >&2
   touch "$MARK"
 fi
 exec "$VENV/bin/python" -m jmr "$@"

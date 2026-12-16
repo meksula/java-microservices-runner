@@ -67,6 +67,40 @@ def cmd_build(args) -> int:
     return 0 if r.state != "failed" else 1
 
 
+def cmd_env(args) -> int:
+    import json
+
+    from .config import load_config
+    from .toolchain import detect_javas, detect_maven, local_repository, python_info
+
+    root = Path(args.dir).expanduser() if args.dir else None
+    config = load_config(root) if root and root.is_dir() else None
+    javas = detect_javas(config.java_homes if config else None)
+    maven = detect_maven(config.maven if config else None)
+    data = {
+        "javas": [{"major": j.major, "version": j.version, "home": str(j.home), "source": j.source} for j in javas],
+        "maven": {"command": list(maven.command), "version": maven.version, "source": maven.source, "label": str(maven)} if maven else None,
+        "localRepo": str(local_repository()),
+        "python": python_info(),
+        "jmr": __version__,
+    }
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False))
+    else:
+        print(f"JMR {__version__}, Python {data['python']}")
+        print(f"Maven: {maven} [{maven.source}]" if maven else "Maven: nie znaleziono")
+        print(f"Lokalne repo Mavena: {data['localRepo']}")
+        for j in javas:
+            print(f"  • {j.major:>3}  {j.version:<14} {j.home}  [{j.source}]")
+    return 0 if maven and javas else 1
+
+
+def cmd_serve(args) -> int:
+    from .server import run
+
+    return run(_ctx(args.dir))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="jmr", description="Java Microservices Runner: uruchamia mikroserwisy Spring Boot z katalogu, bez IDE.")
     p.add_argument("--version", action="version", version=f"jmr {__version__}")
@@ -79,11 +113,16 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--run", action="store_true", help="po buildzie uruchom serwis w tym terminalu")
     u = sub.add_parser("ui", help="interfejs terminalowy (domyślnie)")
     u.add_argument("dir", nargs="?", default=".")
+    e = sub.add_parser("env", help="pokaż wykryte JDK i Mavena (bez skanowania projektów)")
+    e.add_argument("dir", nargs="?", default=None)
+    e.add_argument("--json", action="store_true")
+    sv = sub.add_parser("serve", help="tryb bez interfejsu: komendy i zdarzenia JSON na stdin/stdout (dla aplikacji macOS)")
+    sv.add_argument("dir", nargs="?", default=".")
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or (argv[0] not in ("doctor", "build", "ui", "-h", "--help", "--version")):
+    if not argv or (argv[0] not in ("doctor", "build", "ui", "serve", "env", "-h", "--help", "--version")):
         argv = ["ui", *argv]
     args = p.parse_args(argv)
     try:
-        return {"doctor": cmd_doctor, "build": cmd_build, "ui": cmd_ui}[args.cmd](args)
+        return {"doctor": cmd_doctor, "build": cmd_build, "ui": cmd_ui, "serve": cmd_serve, "env": cmd_env}[args.cmd](args)
     except Cancelled:
         return 130

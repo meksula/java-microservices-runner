@@ -1,0 +1,93 @@
+import AppKit
+import SwiftUI
+
+@main
+struct JMRApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var model = AppModel.shared
+
+    var body: some Scene {
+        Window("JMR · Java Microservices Runner", id: "main") {
+            RootView()
+                .environmentObject(model)
+                .frame(minWidth: 900, minHeight: 560)
+        }
+        .defaultSize(width: 1280, height: 800)
+        .commands { JMRCommands(model: model) }
+
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        AppModel.shared.bootstrap()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let session = AppModel.shared.session, session.isEngineRunning else { return .terminateNow }
+        session.shutdown {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+struct JMRCommands: Commands {
+    @ObservedObject var model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Otwórz katalog z projektami…") { model.chooseFolder() }
+                .keyboardShortcut("o")
+            Menu("Ostatnie katalogi") {
+                ForEach(model.recentFolders, id: \.self) { path in
+                    Button(path) { model.open(folder: path) }
+                }
+            }
+            .disabled(model.recentFolders.isEmpty)
+            Button("Zamknij katalog") { model.closeWorkspace() }
+                .disabled(model.session == nil)
+        }
+        CommandMenu("Serwisy") {
+            let entry = model.session?.selectedEntry
+            let service = entry?.kind == .service ? entry : nil
+            Button("Start") { model.withSelection { $0.start($1.key, build: true) } }
+                .keyboardShortcut("r")
+                .disabled(service == nil)
+            Button("Start bez buildu") { model.withSelection { $0.start($1.key, build: false) } }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(service == nil)
+            Button("Stop") { model.withSelection { $0.stop($1.key) } }
+                .keyboardShortcut(".")
+                .disabled(service == nil)
+            Button("Restart") { model.withSelection { $0.restart($1.key) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(service == nil)
+            Button(entry?.kind == .library ? "Zainstaluj bibliotekę (mvn install)" : "Build") { model.withSelection { $0.build($1.key) } }
+                .keyboardShortcut("b")
+                .disabled(entry == nil || entry?.kind == .system)
+            Divider()
+            Button("Uruchom wszystkie") { model.session?.startAll() }
+                .keyboardShortcut("r", modifiers: [.command, .control])
+                .disabled(model.session == nil)
+            Button("Zatrzymaj wszystkie") { model.session?.stopAll() }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+                .disabled(model.session == nil)
+            Divider()
+            Button("Kopiuj cały log") { model.withSelection { $0.copyLog($1.key) } }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(entry == nil)
+            Button("Wyczyść log") { model.withSelection { $0.clearLog($1.key) } }
+                .keyboardShortcut("k")
+                .disabled(entry == nil)
+        }
+    }
+}

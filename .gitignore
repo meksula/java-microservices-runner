@@ -6,3 +6,6 @@ build/
 dist/
 .jmr/
 .pytest_cache/
+macos/.build/
+macos/.swiftpm/
+macos/dist/

@@ -1,0 +1,176 @@
+import AppKit
+import Foundation
+import JMRCore
+
+final class LogStore {
+    static let maxLines = 100_000
+    private(set) var lines: [String] = []
+    private(set) var generation = 0
+
+    func append(_ new: [String]) {
+        lines.append(contentsOf: new)
+        if lines.count > Self.maxLines {
+            lines.removeFirst(lines.count - Self.maxLines + Self.maxLines / 5)
+            generation += 1
+        }
+    }
+
+    func reset(_ new: [String]) {
+        lines = new
+        generation += 1
+    }
+
+    var text: String { lines.joined(separator: "\n") }
+}
+
+struct Notice: Identifiable, Equatable {
+    let id = UUID()
+    let level: NoticeLevel
+    let text: String
+}
+
+enum EngineStatus: Equatable {
+    case starting
+    case ready
+    case exited(Int32)
+    case failed(String)
+}
+
+final class WorkspaceSession: ObservableObject, Identifiable {
+    let directory: String
+    let engine: EngineProcess
+
+    @Published private(set) var hello: Hello?
+    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var status: EngineStatus = .starting
+    @Published private(set) var logRevision = 0
+    @Published var notice: Notice?
+    @Published var selection: String? {
+        didSet {
+            logRevision += 1
+            AppModel.shared.objectWillChange.send()
+        }
+    }
+
+    private(set) var logs: [String: LogStore] = ["jmr": LogStore()]
+    private var exitHandlers: [() -> Void] = []
+    private var noticeTimer: Timer?
+
+    var name: String { (directory as NSString).lastPathComponent }
+    var services: [Entry] { entries.filter { $0.kind == .service } }
+    var libraries: [Entry] { entries.filter { $0.kind == .library } }
+    var selectedEntry: Entry? { entries.first { $0.key == selection } }
+    var isEngineRunning: Bool { engine.isRunning }
+    var runningCount: Int { services.filter { $0.runState == .running }.count }
+
+    init(directory: String, engine path: String, environment: [String: String]) {
+        self.directory = directory
+        self.engine = EngineProcess(engine: path, directory: directory, environment: environment)
+    }
+
+    func log(_ key: String) -> LogStore {
+        if let l = logs[key] { return l }
+        let l = LogStore()
+        logs[key] = l
+        return l
+    }
+
+    func start() {
+        engine.onEvent = { [weak self] e in DispatchQueue.main.async { self?.handle(e) } }
+        engine.onStderr = { [weak self] line in DispatchQueue.main.async { self?.appendLog("jmr", [line]) } }
+        engine.onExit = { [weak self] code in DispatchQueue.main.async { self?.exited(code) } }
+        appendLog("jmr", ["[app] $ \(engine.engine) serve \(directory)",
+                          "[app] Uruchamiam silnik JMR (pierwszy start może potrwać: instalacja zależności Pythona)…"])
+        do {
+            try engine.start()
+        } catch {
+            status = .failed("Nie mogę uruchomić \(engine.engine): \(error.localizedDescription)")
+            appendLog("jmr", ["[app] ✗ \(error.localizedDescription)"])
+        }
+    }
+
+    private func handle(_ event: EngineEvent) {
+        switch event {
+        case let .hello(h):
+            hello = h
+            entries = h.entries
+            status = .ready
+            if h.protocol != supportedProtocol {
+                show(Notice(level: .warning, text: "Wersja protokołu silnika (\(h.protocol)) różni się od aplikacji (\(supportedProtocol)). Zaktualizuj repozytorium JMR."))
+            }
+            if selection == nil { selection = services.first?.key ?? "jmr" }
+        case let .entries(list):
+            entries = list
+        case let .log(key, lines, reset):
+            if reset { log(key).reset(lines) } else { log(key).append(lines) }
+            if key == selection { logRevision += 1 }
+        case let .notice(level, text):
+            show(Notice(level: level, text: text))
+        case .pong, .unknown:
+            break
+        case .bye:
+            appendLog("jmr", ["[app] Silnik zatrzymał serwisy i kończy pracę"])
+        }
+    }
+
+    private func exited(_ code: Int32) {
+        if case .failed = status {} else { status = .exited(code) }
+        entries = entries.map { var e = $0; e.state = RunState.stopped.rawValue; e.ports = []; return e }
+        appendLog("jmr", ["[app] Silnik JMR zakończył pracę (kod \(code))"])
+        if code != 0 && hello == nil {
+            selection = "jmr"
+            status = .failed("Silnik JMR nie wystartował (kod \(code)). Szczegóły w logu JMR.")
+        }
+        let handlers = exitHandlers
+        exitHandlers = []
+        handlers.forEach { $0() }
+    }
+
+    private func appendLog(_ key: String, _ lines: [String]) {
+        log(key).append(lines)
+        if key == selection { logRevision += 1 }
+    }
+
+    func show(_ n: Notice) {
+        notice = n
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: n.level == .info ? 3 : 6, repeats: false) { [weak self] _ in
+            self?.notice = nil
+        }
+    }
+
+    func start(_ key: String, build: Bool) { engine.send(.start(key: key, build: build)) }
+    func stop(_ key: String) { engine.send(.stop(key: key)) }
+    func restart(_ key: String) { engine.send(.restart(key: key, build: true)) }
+    func build(_ key: String) { engine.send(.build(key: key)) }
+    func startAll() { engine.send(.startAll(build: true)) }
+    func stopAll() { engine.send(.stopAll) }
+
+    func toggle(_ entry: Entry) {
+        if entry.runState.isActive { stop(entry.key) } else { start(entry.key, build: true) }
+    }
+
+    func clearLog(_ key: String) {
+        log(key).reset([])
+        if key == selection { logRevision += 1 }
+        if key != "jmr" || hello != nil { engine.send(.clear(key: key)) }
+    }
+
+    func copyLog(_ key: String) {
+        let text = log(key).text
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        let n = text.isEmpty ? 0 : log(key).lines.count
+        show(Notice(level: .info, text: "Skopiowano \(n) linii do schowka"))
+    }
+
+    func shutdown(_ done: @escaping () -> Void) {
+        guard engine.isRunning else {
+            done()
+            return
+        }
+        exitHandlers.append(done)
+        appendLog("jmr", ["[app] Zatrzymuję serwisy…"])
+        engine.shutdown()
+    }
+}

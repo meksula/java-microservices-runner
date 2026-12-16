@@ -1,6 +1,6 @@
 # JMR · Java Microservices Runner
 
-Terminalowy runner mikroserwisów Spring Boot. Wskazujesz katalog, w którym leżą projekty, a JMR:
+Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja na macOS. Wskazujesz katalog, w którym leżą projekty, a JMR:
 
 - sam znajduje JDK i Mavena (JAVA_HOME, PATH, SDKMAN, `~/.jdks` z IntelliJ, `/Library/Java/JavaVirtualMachines`, Homebrew, `/usr/lib/jvm`, Maven wbudowany w IntelliJ, `mvnw` w projekcie…),
 - czyta z `pom.xml` każdego projektu, której Javy użyć (`maven.compiler.release`, `java.version`, konfiguracja `maven-compiler-plugin`, także z lokalnego parenta) i dobiera do niego właściwe JDK,
@@ -28,6 +28,60 @@ jmr ~/work/moje-mikroserwisy
 
 Alternatywnie: `pipx install git+https://github.com/meksula/java-microservices-runner`.
 
+## Aplikacja na macOS (natywne GUI)
+
+W katalogu [`macos/`](macos) jest natywna aplikacja w SwiftUI z tym samym układem co TUI: po lewej serwisy z portami i biblioteki, po prawej logi. Pod spodem używa tego samego silnika (`jmr.sh serve`), więc wykrywanie Javy i Mavena oraz dobudowywanie bibliotek z gita działa identycznie.
+
+### Czego potrzeba
+
+- macOS 13 (Ventura) lub nowszy,
+- Xcode albo same Command Line Tools (`xcode-select --install`), żeby skompilować aplikację,
+- Python 3.10+ dla silnika (`brew install python`; systemowy `/usr/bin/python3` to 3.9 i jest za stary),
+- JDK i Maven jak dotąd (aplikacja sama je wykrywa i pokazuje).
+
+### Zbudowanie i uruchomienie
+
+```bash
+git clone https://github.com/meksula/java-microservices-runner.git ~/tools/jmr
+cd ~/tools/jmr/macos
+./build-app.sh --install      # buduje JMR.app i kopiuje do ~/Applications
+open ~/Applications/JMR.app
+```
+
+Bez `--install` aplikacja ląduje w `macos/dist/JMR.app`. Skrypt zapisuje w aplikacji ścieżkę do `jmr.sh` z tego repozytorium, więc nie przenoś potem katalogu repo (albo przebuduj aplikację, albo wskaż `jmr.sh` w Ustawieniach, `⌘,`). Po `git pull` wystarczy ponownie uruchomić `./build-app.sh --install`.
+
+Do pracy nad samą aplikacją: `cd macos && swift run` albo `open macos/Package.swift` (otwiera projekt w Xcode, potem `⌘R`).
+
+Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje zależności Pythona.
+
+### Jak się z niej korzysta
+
+- **Okno startowe:** przycisk „Wybierz katalog z projektami…” (`⌘O`), lista ostatnich katalogów albo przeciągnięcie folderu na okno. Po prawej panel **Środowisko**: wszystkie wykryte JDK (wersja, ścieżka, skąd wykryte), Maven, lokalne repozytorium Mavena i wersja silnika.
+- **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
+- **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
+- **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
+- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
+
+| Skrót | Akcja |
+|---|---|
+| `⌘O` | otwórz katalog z projektami |
+| `⌘R` / `⌥⌘R` | start wybranego serwisu (z buildem / bez buildu) |
+| `⌘.` | stop wybranego serwisu |
+| `⇧⌘R` | restart |
+| `⌘B` | build serwisu albo `mvn install` biblioteki |
+| `⌃⌘R` / `⇧⌘.` | start / stop wszystkich |
+| `⇧⌘C` | kopiuj cały log |
+| `⌘K` | wyczyść log |
+
+Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy. Gdyby aplikacja padła, silnik też zatrzyma serwisy, bo traci połączenie z aplikacją.
+
+### Gdy coś nie działa
+
+- **„Nie znalazłem silnika JMR”**: w Ustawieniach (`⌘,`) wskaż plik `jmr.sh` z repozytorium.
+- **Brak JDK albo Mavena w panelu Środowisko**: aplikacja uruchomiona z Docka nie widzi zmiennych z terminala, więc przy starcie pyta Twoją powłokę logowania o `PATH`, `JAVA_HOME` i `MAVEN_HOME` i dodaje ścieżki Homebrew. Jeśli JDK leży w nietypowym miejscu, dopisz je w `jmr.toml` w sekcji `[java]` (np. `21 = "/ścieżka/do/jdk"`, przykład w `jmr.example.toml`).
+- **Silnik nie startuje**: szczegóły są w pozycji „Log i diagnostyka” na dole listy. To samo można sprawdzić w terminalu: `~/tools/jmr/jmr.sh env` i `~/tools/jmr/jmr.sh doctor KATALOG`.
+- Gotową, niepodpisaną aplikację buduje też CI (GitHub Actions, artefakt `JMR-macos`); po pobraniu trzeba zdjąć kwarantannę: `xattr -dr com.apple.quarantine JMR.app`. Taka wersja nie zna ścieżki do repo, więc za pierwszym razem wskaż `jmr.sh` w Ustawieniach.
+
 ## Komendy
 
 | Komenda | Co robi |
@@ -36,6 +90,8 @@ Alternatywnie: `pipx install git+https://github.com/meksula/java-microservices-r
 | `jmr doctor [KATALOG]` | pokazuje wykryte JDK, Mavena, serwisy (z wersją Javy i portem) i biblioteki |
 | `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; `--run` od razu go uruchamia |
 | `jmr build BIBLIOTEKA [KATALOG]` | `mvn install` biblioteki z jej aktualnego stanu |
+| `jmr env [KATALOG] [--json]` | tylko wykryte JDK, Maven i lokalne repo, bez skanowania projektów |
+| `jmr serve [KATALOG]` | tryb bez interfejsu dla aplikacji macOS: komendy i zdarzenia JSON na stdin/stdout |
 
 ## Klawisze w TUI
 
@@ -77,4 +133,5 @@ Jeśli build serwisu pada na `package pl.firma.x does not exist`, a w zależnoś
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
 .venv/bin/pytest
+cd macos && swift test      # część wspólna aplikacji macOS (działa też na Linuksie)
 ```
