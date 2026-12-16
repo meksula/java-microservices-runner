@@ -138,6 +138,8 @@ class Context:
             port = f":{s.config_port}" if s.config_port else ""
             lines.append(f"  • {s.name:<30} Java {jv or str(self.config.default_java) + ' (domyślnie)'}"
                          f" → {java.home if java else 'BRAK'} {port}" + (f"  ⚠ {warn}" if warn else ""))
+            if s.run_config:
+                lines.append(f"      profile {s.run_profiles} z IntelliJ: {s.run_config.describe(self.root)}")
         lines.append(f"Biblioteki ({len(ws.libraries)}):")
         for p in ws.libraries:
             lines.append(f"  • {p.name:<30} {p.root_pom.coord}  Java {p.java_version() or '?'}")
@@ -200,7 +202,17 @@ class ServiceRunner:
 
     @property
     def profiles(self) -> str | None:
-        return self.settings.profiles or self.cfg.profiles
+        return self.settings.profiles or self.cfg.profiles or self.service.run_profiles
+
+    @property
+    def profiles_source(self) -> str | None:
+        if self.settings.profiles:
+            return "ustawienia"
+        if self.cfg.profiles:
+            return "jmr.toml"
+        if self.service.run_profiles and self.service.run_config:
+            return self.service.run_config.describe(self.ctx.root)
+        return None
 
     def jvm_args(self) -> list[str]:
         s = self.settings
@@ -428,6 +440,8 @@ class ServiceRunner:
         env.update(self.cfg.env)
         self.state = STARTING
         self.started_at = time.time()
+        if self.profiles_source and self.profiles_source not in ("ustawienia", "jmr.toml"):
+            self._say(f"Profile {self.profiles} z konfiguracji IntelliJ {self.profiles_source}")
         self._say(f"$ {' '.join(cmd)}")
         with self.holder.lock:
             if self.holder.cancelled:

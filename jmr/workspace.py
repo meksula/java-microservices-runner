@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .config import Config
 from .pom import Coord, Pom
+from .runconfigs import RunConfig, find_for_service
 
 SKIP_DIRS = {"target", "node_modules", "build", "out", "src", ".git", ".idea", ".mvn", ".jmr"}
 
@@ -53,10 +54,15 @@ class Service:
     project: Project
     module: Module
     config_port: int | None = None
+    run_config: RunConfig | None = None
 
     @property
     def dir(self) -> Path:
         return self.module.dir
+
+    @property
+    def run_profiles(self) -> str | None:
+        return self.run_config.profiles if self.run_config else None
 
 
 @dataclass
@@ -282,5 +288,7 @@ def scan(root: Path, config: Config) -> Workspace:
             cfg = config.service(name)
             if cfg.skip:
                 continue
-            ws.services.append(Service(name, p, m, cfg.port or configured_port(m.dir, cfg.profiles)))
+            run = find_for_service(m.dir, m.pom.artifact_id, p.root, root, len(svc_mods) == 1)
+            profiles = cfg.profiles or (run.profiles if run else None)
+            ws.services.append(Service(name, p, m, cfg.port or configured_port(m.dir, profiles), run))
     return ws

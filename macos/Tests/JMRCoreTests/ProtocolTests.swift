@@ -179,6 +179,16 @@ final class SettingsProtocolTests: XCTestCase {
         XCTAssertNil(list[1].settings)
     }
 
+    func testDecodeRunConfigProfiles() throws {
+        let json = """
+        {"profiles":"local","tomlProfiles":null,"runProfiles":"local","runConfig":"Orders (orders/.run/Orders.run.xml)",
+         "jvmArgs":[],"args":[],"buildArgs":[],"skipTests":true}
+        """
+        let e = try JSONDecoder().decode(EffectiveSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(e.runProfiles, "local")
+        XCTAssertEqual(e.runConfig, "Orders (orders/.run/Orders.run.xml)")
+    }
+
     func testGitEncodingAndDecoding() throws {
         let all = try JSONSerialization.jsonObject(with: EngineCommand.gitPull(keys: nil, parallel: true).encoded()) as? [String: Any]
         XCTAssertEqual(all?["cmd"] as? String, "git_pull")

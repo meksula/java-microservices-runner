@@ -61,6 +61,9 @@ public struct ServiceSettings: Codable, Equatable, Sendable {
 public struct EffectiveSettings: Codable, Equatable, Sendable {
     public var profiles: String?
     public var tomlProfiles: String?
+    /// Profiles from an IntelliJ run configuration (.run/*.run.xml); used when nothing else sets them.
+    public var runProfiles: String?
+    public var runConfig: String?
     public var jvmArgs: [String]
     public var args: [String]
     public var buildArgs: [String]
