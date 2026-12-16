@@ -10,10 +10,12 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Log, Static
 
 from .proc import LogBuffer
+from .vcs import FETCH, PULL, RepoSet, summarize
 from .runner import ACTIVE, BUILDING, FAILED, RUNNING, STARTING, STOPPED, STOPPING, TESTING, Context, ServiceRunner
 
 STATE_STYLE = {
@@ -89,6 +91,8 @@ class JmrApp(App):
         Binding("t", "test", "Testy"),
         Binding("a", "start_all", "Start wszystkie"),
         Binding("X", "stop_all", "Stop wszystkie"),
+        Binding("f", "git_fetch", "Fetch"),
+        Binding("p", "git_pull", "Pull"),
         Binding("c", "copy_log", "Kopiuj log"),
         Binding("l", "clear_log", "Wyczyść"),
         Binding("q", "quit", "Wyjście"),
@@ -102,6 +106,7 @@ class JmrApp(App):
         self.selected: str = "jmr"
         self.shown = (0, -1)
         self.quitting = False
+        self.git = RepoSet(ctx.workspace)
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -133,6 +138,7 @@ class JmrApp(App):
             lv.index = first
             self.selected = lv.children[first].key
         lv.focus()
+        threading.Thread(target=self.git.refresh_all, kwargs={"jobs": self.ctx.config.git_jobs}, daemon=True).start()
         self.set_interval(0.15, self._tick)
         self._tick()
 
@@ -205,6 +211,7 @@ class JmrApp(App):
             t.append(f"\nKatalog: {r.service.dir}", style="grey50")
             if r.log.file:
                 t.append(f"\nLog: {r.log.file}", style="grey50")
+            self._git_details(t, r.service.project.name)
         elif key.startswith("lib:"):
             p = self.ctx.workspace.project_by_name(key[4:])
             if p:
@@ -212,6 +219,7 @@ class JmrApp(App):
                 t.append(f"{p.root_pom.coord}\n")
                 t.append(f"Java: {p.java_version() or '?'}\n")
                 t.append(f"Katalog: {p.root}", style="grey50")
+                self._git_details(t, p.name)
                 if st.state == BUILDING:
                     t.append("\nbuduje…", style="cyan")
                 t.append("\n'b' = mvn install z bieżącego stanu katalogu", style="grey50")
@@ -220,7 +228,53 @@ class JmrApp(App):
             t.append(f"JDK: {', '.join(str(j.major) for j in self.ctx.javas) or 'BRAK'}")
         return t
 
+    def _git_details(self, t: Text, project: str) -> None:
+        repo = self.git.for_project(project)
+        if repo is None:
+            return
+        t.append("\nGit: ")
+        t.append(repo.status.summary() if repo.status else "…", style="bold" if repo.status and repo.status.behind else "")
+        if repo.state in ("fetching", "pulling"):
+            t.append(f"  ({repo.state})", style="cyan")
+        elif repo.message:
+            t.append(f"  ({repo.message})", style="red" if repo.state == "failed" else "grey50")
+
+    def _git_run(self, op: str) -> None:
+        if not self.git.repos:
+            self.notify("Brak repozytoriów gita w tym katalogu", severity="warning")
+            return
+        log = self.ctx.system_log
+        jobs = self.ctx.config.git_jobs
+        log.write(f"[git] {op} dla {len(self.git.repos)} repozytoriów ({'po kolei' if jobs <= 1 else f'do {jobs} naraz'})")
+        self.notify(f"git {op}…")
+
+        def writer(repo):
+            bufs = [log] + [r.log for r in self.runners.values() if r.service.project.name in repo.projects]
+            bufs += [self._buffer(f"lib:{n}") for n in repo.projects if n in self.libs]
+            return lambda line: [b.write(line) for b in bufs]
+
+        def go() -> None:
+            results = self.git.run(op, None, jobs, writer)
+            level, text = summarize(op, results)
+            log.write(f"[git] {text}")
+            severity = {"info": "information"}.get(level, level)
+            self.call_from_thread(self.notify, text, severity=severity, timeout=8)
+
+        threading.Thread(target=go, daemon=True).start()
+
+    def action_git_fetch(self) -> None:
+        self._git_run(FETCH)
+
+    def action_git_pull(self) -> None:
+        self._git_run(PULL)
+
     def _tick(self) -> None:
+        try:
+            self._refresh_view()
+        except NoMatches:
+            pass
+
+    def _refresh_view(self) -> None:
         lv = self.query_one("#list", ListView)
         for item in lv.children:
             if isinstance(item, EntryItem):

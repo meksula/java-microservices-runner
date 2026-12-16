@@ -35,6 +35,7 @@ class Config:
     library_build_args: list[str] = field(default_factory=lambda: ["-DskipTests"])
     jvm_args: list[str] = field(default_factory=list)
     git_fetch: bool = True
+    git_jobs: int = 4
     scan_depth: int = 2
     services: dict[str, ServiceConfig] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -72,6 +73,7 @@ def load_config(root: Path) -> Config:
         cfg.library_build_args = list(mvn["library_build_args"])
     general = data.get("jmr", {})
     cfg.git_fetch = bool(general.get("git_fetch", cfg.git_fetch))
+    cfg.git_jobs = max(1, int(general.get("git_jobs", cfg.git_jobs)))
     cfg.scan_depth = int(general.get("scan_depth", cfg.scan_depth))
     cfg.jvm_args = list(general.get("jvm_args", []))
     for name, s in data.get("services", {}).items():

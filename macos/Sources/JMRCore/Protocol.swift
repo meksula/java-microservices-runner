@@ -96,6 +96,32 @@ public struct TestSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// Git state of the repository a project lives in (shared by all projects of that repository).
+public struct GitInfo: Codable, Equatable, Sendable {
+    public var repo: String
+    public var path: String
+    public var state: String
+    public var message: String
+    public var branch: String?
+    public var head: String?
+    public var upstream: String?
+    public var ahead: Int
+    public var behind: Int
+    public var dirty: Int
+    public var summary: String?
+
+    public var isBusy: Bool { state == "fetching" || state == "pulling" }
+    public var failed: Bool { state == "failed" }
+
+    public var stateLabel: String? {
+        switch state {
+        case "fetching": return "fetch…"
+        case "pulling": return "pull…"
+        default: return nil
+        }
+    }
+}
+
 public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var key: String
     public var kind: EntryKind
@@ -114,6 +140,7 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var settings: ServiceSettings?
     public var effective: EffectiveSettings?
     public var tests: TestSummary?
+    public var git: GitInfo?
 
     public var id: String { key }
     public var runState: RunState { RunState(rawValue: state) ?? .stopped }
@@ -209,6 +236,10 @@ public enum EngineCommand: Equatable, Sendable {
     case configure(key: String, settings: ServiceSettings)
     case startAll(build: Bool)
     case stopAll
+    /// keys == nil means every repository in the workspace.
+    case gitFetch(keys: [String]?, parallel: Bool)
+    case gitPull(keys: [String]?, parallel: Bool)
+    case gitStatus
     case ping
     case quit
 
@@ -223,9 +254,18 @@ public enum EngineCommand: Equatable, Sendable {
         case let .configure(key, settings): return ["cmd": "configure", "key": key, "settings": settings.json]
         case let .startAll(build): return ["cmd": "start_all", "build": build]
         case .stopAll: return ["cmd": "stop_all"]
+        case let .gitFetch(keys, parallel): return Self.git("git_fetch", keys, parallel)
+        case let .gitPull(keys, parallel): return Self.git("git_pull", keys, parallel)
+        case .gitStatus: return ["cmd": "git_status"]
         case .ping: return ["cmd": "ping"]
         case .quit: return ["cmd": "quit"]
         }
+    }
+
+    private static func git(_ cmd: String, _ keys: [String]?, _ parallel: Bool) -> [String: Any] {
+        var d: [String: Any] = ["cmd": cmd, "parallel": parallel]
+        if let keys { d["keys"] = keys }
+        return d
     }
 
     public func encoded() -> Data {
