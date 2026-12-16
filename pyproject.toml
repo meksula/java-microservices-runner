@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jmr"
+version = "0.1.0"
+description = "Java Microservices Runner: terminalowy runner mikroserwisów Spring Boot bez IDE"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "textual>=2.0",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+jmr = "jmr.cli:main"
+
+[tool.setuptools]
+packages = ["jmr"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
