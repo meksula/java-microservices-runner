@@ -254,6 +254,9 @@ struct RunSummary: View {
                 Text("profil domyślny").font(.caption).foregroundStyle(.secondary)
             }
             Tag(text: effective.skipTests ? "bez testów" : "z testami")
+            if effective.localOnly == false {
+                Tag(text: "dostępny w sieci")
+            }
             if !effective.jvmArgs.isEmpty {
                 Text(effective.jvmArgs.joined(separator: " "))
                     .font(.system(.caption, design: .monospaced))

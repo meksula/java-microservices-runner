@@ -8,6 +8,8 @@ import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .private import state_dir
+
 SETTINGS_FILE = Path(".jmr") / "settings.json"
 _MEM = re.compile(r"^\d+[kKmMgGtT]?$")
 _TEST_FLAGS = ("-DskipTests", "-Dmaven.test.skip=true", "-DskipTests=true", "-Dmaven.test.skip")
@@ -27,6 +29,7 @@ class RunSettings:
     jvm_args: list[str] = field(default_factory=list)
     args: list[str] = field(default_factory=list)
     skip_tests: bool | None = None
+    local_only: bool | None = None
 
     @classmethod
     def from_json(cls, data: dict) -> "RunSettings":
@@ -54,6 +57,7 @@ class RunSettings:
             jvm_args=args("jvmArgs"),
             args=args("args"),
             skip_tests=data.get("skipTests"),
+            local_only=data.get("localOnly"),
         )
         if s.profiles:
             s.profiles = ",".join(p.strip() for p in s.profiles.split(",") if p.strip()) or None
@@ -66,12 +70,14 @@ class RunSettings:
                 setattr(s, name, v.upper() if v[-1].isalpha() else v)
         if s.skip_tests is not None and not isinstance(s.skip_tests, bool):
             raise SettingsError("skipTests: oczekiwano true/false")
+        if s.local_only is not None and not isinstance(s.local_only, bool):
+            raise SettingsError("localOnly: oczekiwano true/false")
         return s
 
     def to_json(self) -> dict:
         d = asdict(self)
         return {"profiles": d["profiles"], "xms": d["xms"], "xmx": d["xmx"], "jvmArgs": d["jvm_args"],
-                "args": d["args"], "skipTests": d["skip_tests"]}
+                "args": d["args"], "skipTests": d["skip_tests"], "localOnly": d["local_only"]}
 
     @property
     def empty(self) -> bool:
@@ -93,6 +99,22 @@ def split_args(text: str) -> list[str]:
         return shlex.split(text)
     except ValueError as e:
         raise SettingsError(f"Niepoprawne argumenty: {e}") from e
+
+
+LOOPBACK = "127.0.0.1"
+
+
+def bind_args(local_only: bool, jvm_args: list[str], program_args: list[str], env: dict[str, str]) -> list[str]:
+    """-Dserver.address=127.0.0.1 (and for the management port), unless the user already chose an address."""
+    if not local_only:
+        return []
+    given = " ".join([*jvm_args, *program_args])
+    if "server.address=" in given.replace("management.server.address=", "") or env.get("SERVER_ADDRESS"):
+        return []
+    out = [f"-Dserver.address={LOOPBACK}"]
+    if "management.server.address=" not in given and not env.get("MANAGEMENT_SERVER_ADDRESS"):
+        out.append(f"-Dmanagement.server.address={LOOPBACK}")
+    return out
 
 
 def apply_skip_tests(build_args: list[str], skip: bool | None) -> list[str]:
@@ -220,7 +242,7 @@ class SettingsStore:
                 self._save()
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        state_dir(self.path.parent.parent)
         data: dict = {"services": {n: s.to_json() for n, s in sorted(self.services.items())}}
         if self.groups:
             data["groups"] = [{"name": n, "services": list(m)} for n, m in self.groups.items()]

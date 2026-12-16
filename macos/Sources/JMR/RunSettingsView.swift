@@ -13,6 +13,7 @@ struct RunSettingsView: View {
     @State private var jvmArgs = ""
     @State private var args = ""
     @State private var skipTests = true
+    @State private var localOnly = true
     @State private var loaded = false
 
     private static let memoryPresets = ["256M", "512M", "1G", "2048M", "4G"]
@@ -68,7 +69,7 @@ struct RunSettingsView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Dodatkowe opcje JVM").fontWeight(.medium)
-                TextField("np. -Dlogging.level.root=DEBUG -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005", text: $jvmArgs)
+                TextField("np. -Dlogging.level.root=DEBUG -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=localhost:5005", text: $jvmArgs)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                 Text("Argumenty programu").fontWeight(.medium)
@@ -81,6 +82,15 @@ struct RunSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Pomijaj testy przy buildzie").fontWeight(.medium)
                     Text("Dodaje -DskipTests do mvn package. Wyłącz, żeby build uruchamiał testy.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+
+            Toggle(isOn: $localOnly) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tylko localhost").fontWeight(.medium)
+                    Text("Serwis słucha na 127.0.0.1 (-Dserver.address). Wyłącz, żeby był dostępny z innych komputerów w sieci.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -100,6 +110,7 @@ struct RunSettingsView: View {
                 Button("Przywróć domyślne") {
                     profiles = ""; xms = ""; xmx = ""; jvmArgs = ""; args = ""
                     skipTests = true
+                    localOnly = true
                 }
                 Spacer()
                 Button("Anuluj", role: .cancel) { close() }
@@ -178,13 +189,15 @@ struct RunSettingsView: View {
             xmx: opt(xmx)?.uppercased(),
             jvmArgs: ArgSplitter.split(jvmArgs),
             args: ArgSplitter.split(args),
-            skipTests: skipTests
+            skipTests: skipTests,
+            localOnly: localOnly
         )
     }
 
     private var preview: String {
         let s = current
         var java = ["java"]
+        if localOnly { java.append("-Dserver.address=127.0.0.1") }
         if let xms = s.xms { java.append("-Xms\(xms)") }
         if let xmx = s.xmx { java.append("-Xmx\(xmx)") }
         java += s.jvmArgs
@@ -204,6 +217,7 @@ struct RunSettingsView: View {
         jvmArgs = ArgSplitter.join(s.jvmArgs)
         args = ArgSplitter.join(s.args)
         skipTests = entry.effective?.skipTests ?? true
+        localOnly = entry.effective?.localOnly ?? true
     }
 
     private func save() {

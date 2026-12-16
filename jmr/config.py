@@ -24,6 +24,7 @@ class ServiceConfig:
     java: int | None = None
     skip: bool = False
     port: int | None = None
+    local_only: bool | None = None
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Config:
     library_build_args: list[str] = field(default_factory=lambda: ["-DskipTests"])
     jvm_args: list[str] = field(default_factory=list)
     git_fetch: bool = True
+    local_only: bool = True
     git_jobs: int = 4
     scan_depth: int = 2
     services: dict[str, ServiceConfig] = field(default_factory=dict)
@@ -73,6 +75,7 @@ def load_config(root: Path) -> Config:
         cfg.library_build_args = list(mvn["library_build_args"])
     general = data.get("jmr", {})
     cfg.git_fetch = bool(general.get("git_fetch", cfg.git_fetch))
+    cfg.local_only = bool(general.get("local_only", cfg.local_only))
     cfg.git_jobs = max(1, int(general.get("git_jobs", cfg.git_jobs)))
     cfg.scan_depth = int(general.get("scan_depth", cfg.scan_depth))
     cfg.jvm_args = list(general.get("jvm_args", []))
@@ -85,5 +88,6 @@ def load_config(root: Path) -> Config:
             java=int(s["java"]) if "java" in s else None,
             skip=bool(s.get("skip", False)),
             port=int(s["port"]) if "port" in s else None,
+            local_only=bool(s["local_only"]) if "local_only" in s else None,
         )
     return cfg

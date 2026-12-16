@@ -112,6 +112,7 @@ class Server:
                     "args": r.program_args(),
                     "buildArgs": r.build_args(),
                     "skipTests": skips_tests(r.build_args()),
+                    "localOnly": r.local_only,
                     "testArgs": r.test_args(),
                 },
             }
@@ -304,6 +305,7 @@ class Server:
         if settings.memory_args() or settings.jvm_args:
             parts.append(" ".join(settings.memory_args() + settings.jvm_args))
         parts.append("bez testów" if skips_tests(r.build_args()) else "z testami")
+        parts.append("tylko localhost" if r.local_only else "dostępny w sieci (0.0.0.0)")
         r.log.write(f"[jmr] Ustawienia zapisane: {', '.join(parts)}")
         hint = " Zastosują się po restarcie." if r.active else ""
         self.notice(f"Zapisano ustawienia {r.name}.{hint}")

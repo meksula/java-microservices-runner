@@ -66,7 +66,7 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
 - **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
 - **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
-- **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml` oraz w konfiguracjach IntelliJ z katalogu `.run` (patrz niżej). Wersja terminalowa też z nich korzysta.
+- **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`) i „Tylko localhost” (`-Dserver.address=127.0.0.1`, domyślnie włączony). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml` oraz w konfiguracjach IntelliJ z katalogu `.run` (patrz niżej). Wersja terminalowa też z nich korzysta.
 - **Testy** (przycisk „Testy” nad logiem, `⌘U`): uruchamia `mvn test` dla wybranego serwisu, z tym samym dobudowaniem brakujących bibliotek co przy buildzie. Serwis jest wtedy w stanie „testuje”, log Mavena leci po prawej, a po zakończeniu nad logiem pojawia się wiersz „Testy” z podsumowaniem (np. „41/42 zaliczonych, 1 nieudanych”). Testy uruchamiają się zawsze, nawet gdy w ustawieniach jest „Pomijaj testy przy buildzie” albo `-DskipTests` w `jmr.toml`. Działający serwis trzeba najpierw zatrzymać.
 - **Git:** przy serwisie i bibliotece `↓N` oznacza N nowych commitów w gałęzi zdalnej. Nad logiem jest gałąź, stan (`↑` do wypchnięcia, `✎` zmienione pliki) i przyciski Fetch / Pull dla tego repozytorium. Przycisk „Git” na pasku narzędzi robi pull we wszystkich repozytoriach, a jego strzałka otwiera menu z fetch, odświeżeniem stanu i przełącznikiem „Równolegle” (wyłączony = po kolei).
 - **Serwis uruchomiony poza JMR** (np. z IntelliJ) ma różową kropkę, podpis „poza JMR · IntelliJ IDEA · PID 4321”, port, na którym słucha, i przycisk 💀. Czaszka (w wierszu albo „💀 Ubij” nad logiem) po potwierdzeniu ubija ten proces. Szczegóły w sekcji „Serwisy uruchomione poza JMR”.
@@ -221,10 +221,21 @@ Dla brakującego `pl.firma:commons:1.4.2`:
 
 Jeśli build serwisu pada na `package pl.firma.x does not exist`, a w zależnościach jest lokalna biblioteka z pasującym `groupId`, JMR raz przebudowuje ją i ponawia build.
 
+## Bezpieczeństwo i prywatność
+
+- **JMR niczego nie wysyła.** Silnik, TUI i aplikacja macOS nie mają telemetrii i nie otwierają portów; aplikacja rozmawia z silnikiem przez stdin/stdout. Ruch sieciowy robią tylko narzędzia, które JMR uruchamia: `pip` przy pierwszym starcie (pypi.org, wersje i hashe z `requirements.lock`), `git fetch` (Twoje remote'y; przed automatycznym fetchem JMR pisze w logu, z którymi się łączy), Maven (repozytoria z `pom.xml`/`settings.xml`) i same serwisy.
+- **Serwisy słuchają tylko na 127.0.0.1.** JMR dodaje `-Dserver.address=127.0.0.1` i `-Dmanagement.server.address=127.0.0.1`, chyba że sam podasz adres (`server.address` w opcjach JVM, argumentach albo `SERVER_ADDRESS`). Wyłączysz to przełącznikiem „Tylko localhost” albo `local_only = false` w `jmr.toml`.
+- **`.jmr/` jest prywatny:** katalog ma prawa `0700`, logi i ustawienia `0600`, a w środku jest `.gitignore` z `*`, więc nie trafi do commita, nawet gdy wybrany katalog jest repozytorium gita.
+- **Logi maskują sekrety:** wartości wyglądające na hasła, tokeny i klucze (`-D…password=`, `--…token=`, `DB_PASSWORD=`, `https://user:hasło@…`, „Using generated security password”) są zapisywane jako `***`. Logi są rotowane po 10 MB (3 kopie).
+- **Git nigdy nie pyta o hasło:** bez promptu w terminalu i bez askpass (`credential.interactive=never`), działa keychain i agent SSH; automatyczny fetch nie uruchamia `git maintenance`/`gc`.
+- Otwarcie cudzego katalogu oznacza uruchomienie jego buildu (Maven, `mvnw`, ścieżki z `jmr.toml`), tak jak w IDE. Otwieraj katalogi, którym ufasz.
+
 ## Rozwój
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
 .venv/bin/pytest
+# po zmianie zależności w requirements.in odśwież lockfile (hashe sha256, wszystkie wersje Pythona):
+uv pip compile requirements.in --universal --generate-hashes --python-version 3.10 -o requirements.lock
 cd macos && swift test      # część wspólna aplikacji macOS (działa też na Linuksie)
 ```

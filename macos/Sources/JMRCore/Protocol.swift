@@ -37,14 +37,17 @@ public struct ServiceSettings: Codable, Equatable, Sendable {
     public var jvmArgs: [String]
     public var args: [String]
     public var skipTests: Bool?
+    /// nil = default from jmr.toml (true: the service listens on 127.0.0.1 only).
+    public var localOnly: Bool?
 
-    public init(profiles: String? = nil, xms: String? = nil, xmx: String? = nil, jvmArgs: [String] = [], args: [String] = [], skipTests: Bool? = nil) {
+    public init(profiles: String? = nil, xms: String? = nil, xmx: String? = nil, jvmArgs: [String] = [], args: [String] = [], skipTests: Bool? = nil, localOnly: Bool? = nil) {
         self.profiles = profiles
         self.xms = xms
         self.xmx = xmx
         self.jvmArgs = jvmArgs
         self.args = args
         self.skipTests = skipTests
+        self.localOnly = localOnly
     }
 
     var json: [String: Any] {
@@ -53,6 +56,7 @@ public struct ServiceSettings: Codable, Equatable, Sendable {
         d["xms"] = xms ?? NSNull()
         d["xmx"] = xmx ?? NSNull()
         d["skipTests"] = skipTests.map { $0 as Any } ?? NSNull()
+        d["localOnly"] = localOnly.map { $0 as Any } ?? NSNull()
         return d
     }
 }
@@ -69,6 +73,8 @@ public struct EffectiveSettings: Codable, Equatable, Sendable {
     public var buildArgs: [String]
     public var skipTests: Bool
     public var testArgs: [String]?
+    /// true: JMR adds -Dserver.address=127.0.0.1 (nil from engines older than this field).
+    public var localOnly: Bool?
 }
 
 /// Surefire totals of the last test run (`Tests run: …` summary lines).

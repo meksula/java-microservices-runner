@@ -9,6 +9,8 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
+from .private import open_private, redact, secure_dir
+
 IS_WINDOWS = os.name == "nt"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 
@@ -18,6 +20,11 @@ def strip_ansi(s: str) -> str:
 
 
 class LogBuffer:
+    """In-memory tail of a log plus an optional file (0600, secrets masked, rotated at max_bytes)."""
+
+    max_bytes = 10 * 1024 * 1024
+    backups = 3
+
     def __init__(self, maxlen: int = 50_000, file: Path | None = None) -> None:
         self._lines: deque[str] = deque(maxlen=maxlen)
         self._lock = threading.Lock()
@@ -25,21 +32,47 @@ class LogBuffer:
         self.generation = 0
         self.file = file
         self._fh = None
+        self._written = 0
         if file:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            self._fh = open(file, "a", encoding="utf-8", buffering=1)
+            secure_dir(file.parent)
+            try:
+                self._written = file.stat().st_size
+            except OSError:
+                pass
+            self._fh = open_private(file)
+            self._rotate_if_needed()
+
+    def _rotate_if_needed(self) -> None:
+        if self.file is None or self._fh is None or self._written < self.max_bytes:
+            return
+        try:
+            self._fh.close()
+            for i in range(self.backups - 1, 0, -1):
+                src = self.file.with_name(f"{self.file.name}.{i}")
+                if src.exists():
+                    os.replace(src, self.file.with_name(f"{self.file.name}.{i + 1}"))
+            os.replace(self.file, self.file.with_name(f"{self.file.name}.1"))
+        except OSError:
+            pass
+        try:
+            self._fh = open_private(self.file)
+            self._written = self.file.stat().st_size
+        except OSError:
+            self._fh = None
 
     def write(self, text: str) -> None:
         for line in text.splitlines() or [""]:
-            line = strip_ansi(line).replace("\t", "    ")
+            line = redact(strip_ansi(line).replace("\t", "    "))
             with self._lock:
                 self._lines.append(line)
                 self.total += 1
-            if self._fh:
-                try:
-                    self._fh.write(line + "\n")
-                except (OSError, ValueError):
-                    pass
+                if self._fh:
+                    try:
+                        self._fh.write(line + "\n")
+                        self._written += len(line.encode("utf-8", "replace")) + 1
+                        self._rotate_if_needed()
+                    except (OSError, ValueError):
+                        pass
 
     def since(self, seen_total: int, seen_generation: int) -> tuple[list[str], int, bool]:
         with self._lock:
