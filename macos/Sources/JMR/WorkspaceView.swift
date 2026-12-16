@@ -176,18 +176,21 @@ struct ServiceRow: View {
     @ObservedObject var session: WorkspaceSession
     let entry: Entry
     @State private var hover = false
+    @State private var confirmKill = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: entry.statusSymbol)
                 .foregroundStyle(entry.statusColor)
                 .frame(width: 16)
-                .help(entry.runState.label)
+                .help(entry.runsElsewhere ? "działa poza JMR" : entry.runState.label)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.name)
                     .fontWeight(entry.runState == .running ? .semibold : .regular)
                     .lineLimit(1)
-                if entry.runState == .failed, !entry.message.isEmpty {
+                if entry.runsElsewhere, let ext = entry.external {
+                    Text("poza JMR · \(ext.source) · PID \(ext.pid)").font(.caption).foregroundStyle(.pink).lineLimit(1)
+                } else if entry.runState == .failed, !entry.message.isEmpty {
                     Text(entry.message).font(.caption).foregroundStyle(.red).lineLimit(1)
                 } else if entry.runState.isActive, entry.runState != .running {
                     Text(entry.runState.label).font(.caption).foregroundStyle(.secondary)
@@ -200,8 +203,12 @@ struct ServiceRow: View {
             if let port = entry.portLabel {
                 Text(port)
                     .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(entry.port != nil ? Color.green : Color.secondary)
-                    .help(entry.port != nil ? "Port, na którym serwis wstał" : "Port z konfiguracji (application.yml/properties)")
+                    .foregroundStyle(entry.port != nil ? Color.green : entry.runsElsewhere ? Color.pink : Color.secondary)
+                    .help(entry.port != nil ? "Port, na którym serwis wstał"
+                          : entry.runsElsewhere ? "Port procesu spoza JMR" : "Port z konfiguracji (application.yml/properties)")
+            }
+            if let ext = entry.external {
+                SkullButton(entry: entry, external: ext, confirm: $confirmKill)
             }
             Button {
                 session.toggle(entry)
@@ -216,6 +223,36 @@ struct ServiceRow: View {
         .padding(.vertical, 2)
         .onHover { hover = $0 }
         .contextMenu { EntryMenu(session: session, entry: entry) }
+        .killConfirmation(session: session, entry: entry, isPresented: $confirmKill)
+    }
+}
+
+struct SkullButton: View {
+    let entry: Entry
+    let external: ExternalProcess
+    @Binding var confirm: Bool
+
+    var body: some View {
+        Button {
+            confirm = true
+        } label: {
+            Text("💀")
+        }
+        .buttonStyle(.borderless)
+        .help("\(entry.name) działa poza JMR: \(external.summary). Kliknij, żeby ubić ten proces")
+    }
+}
+
+extension View {
+    func killConfirmation(session: WorkspaceSession, entry: Entry, isPresented: Binding<Bool>) -> some View {
+        confirmationDialog("Ubić proces \(entry.name)?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Ubij PID \(entry.external?.pid ?? 0)", role: .destructive) { session.killExternal(entry) }
+            Button("Anuluj", role: .cancel) {}
+        } message: {
+            if let ext = entry.external {
+                Text("\(ext.summary)\n\n\(String(ext.command.prefix(300)))\n\nNajpierw SIGTERM, po 5 s SIGKILL.")
+            }
+        }
     }
 }
 
@@ -256,6 +293,11 @@ struct EntryMenu: View {
                 .disabled(entry.runState.isActive)
             Button("Uruchom testy") { session.test(entry.key) }
                 .disabled(entry.runState.isActive)
+            if let ext = entry.external {
+                Divider()
+                Button("💀 Ubij proces spoza JMR (PID \(ext.pid))") { session.killExternal(entry) }
+                Button("Kopiuj komendę procesu") { copyToPasteboard(ext.command) }
+            }
             if let port = entry.port ?? entry.expectedPort {
                 Divider()
                 Button("Otwórz http://localhost:\(port)") { openURL("http://localhost:\(port)") }

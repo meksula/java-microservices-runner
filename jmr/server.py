@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, TextIO
 
 from . import __version__
+from .external import ExternalWatch
 from .proc import LogBuffer
 from .runner import BUILDING, FAILED, STOPPED, Context, ServiceRunner
 from .settings import RunSettings, SettingsError, skips_tests
@@ -17,7 +18,7 @@ from .workspace import available_profiles
 
 PROTOCOL = 1
 COMMANDS = {"configure", "start", "stop", "restart", "build", "test", "clear", "start_all", "stop_all", "ping", "quit",
-            "git_fetch", "git_pull", "git_status"}
+            "git_fetch", "git_pull", "git_status", "kill_external"}
 
 
 class LibState:
@@ -42,6 +43,7 @@ class Server:
         self.planned: dict[int, tuple[str | None, str | None]] = {}
         self.profile_cache: dict[str, list[str]] = {}
         self.git = RepoSet(ctx.workspace)
+        self.external = ExternalWatch(self.runners)
 
     def planned_java(self, major: int | None) -> tuple[str | None, str | None]:
         major = major or self.ctx.config.default_java
@@ -94,6 +96,7 @@ class Server:
                 "availableProfiles": self.profiles_for(r),
                 "settings": r.settings.to_json(),
                 "tests": r.tests.to_json() if r.tests and r.tests.seen else None,
+                "external": r.external.to_json() if r.external else None,
                 "effective": {
                     "profiles": r.profiles,
                     "tomlProfiles": r.cfg.profiles,
@@ -300,6 +303,22 @@ class Server:
 
         threading.Thread(target=go, daemon=True).start()
 
+    def kill_external(self, r: ServiceRunner, pid: object = None) -> None:
+        ext = r.external
+        if ext is None:
+            self.notice(f"{r.name} nie działa poza JMR", "warning")
+            return
+        if isinstance(pid, int) and pid != ext.pid:
+            self.notice(f"{r.name}: proces się zmienił (PID {ext.pid}), spróbuj ponownie", "warning")
+            return
+
+        def go() -> None:
+            ok, text = r.kill_external()
+            self.notice(f"{r.name}: PID {ext.pid} {text}" if ok else f"{r.name}: {text}", "info" if ok else "error")
+            self.external.poke()
+
+        threading.Thread(target=go, daemon=True, name=f"jmr-kill-{r.name}").start()
+
     def handle(self, msg: dict[str, Any]) -> None:
         cmd = msg.get("cmd")
         key = msg.get("key")
@@ -343,6 +362,11 @@ class Server:
         elif cmd == "stop_all":
             for x in self.runners.values():
                 x.stop()
+        elif cmd == "kill_external":
+            if r is None:
+                self.notice(f"Ubić można tylko proces serwisu ({key})", "error")
+            else:
+                self.kill_external(r, msg.get("pid"))
         elif cmd == "git_fetch":
             self.git_op(FETCH, msg)
         elif cmd == "git_pull":
@@ -394,6 +418,7 @@ class Server:
         self.last_entries = hello["entries"]
         self.flush()
         self.git_refresh()
+        self.external.start()
         if on_ready:
             on_ready()
         reader = threading.Thread(target=self.read_commands, args=(inp,), daemon=True, name="jmr-stdin")
@@ -403,6 +428,7 @@ class Server:
                 self.flush()
         except KeyboardInterrupt:
             pass
+        self.external.stop()
         self.notice("Zatrzymuję serwisy…")
         self.flush()
         self.shutdown()

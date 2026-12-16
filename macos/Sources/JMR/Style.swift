@@ -34,16 +34,19 @@ extension Entry {
             if runState == .stopped { return "shippingbox" }
         }
         if kind == .system { return "gearshape" }
+        if runsElsewhere { return "circle.dashed.inset.filled" }
         return runState.symbol
     }
 
     var statusColor: Color {
         if libraryInstalled { return .green }
+        if runsElsewhere { return .pink }
         return runState.color
     }
 
     var portLabel: String? {
         if let p = port { return ":\(p)" }
+        if runsElsewhere, let p = external?.ports.first { return ":\(p)" }
         if let p = expectedPort { return ":\(p)" }
         return nil
     }

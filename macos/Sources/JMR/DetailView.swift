@@ -23,6 +23,7 @@ struct HeaderView: View {
     @ObservedObject var session: WorkspaceSession
     let entry: Entry
     @State private var showSettings = false
+    @State private var confirmKill = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -48,6 +49,7 @@ struct HeaderView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .killConfirmation(session: session, entry: entry, isPresented: $confirmKill)
     }
 
     @ViewBuilder
@@ -59,6 +61,11 @@ struct HeaderView: View {
                     .popover(isPresented: $showSettings, arrowEdge: .bottom) {
                         RunSettingsView(session: session, entry: entry) { showSettings = false }
                     }
+                if entry.external != nil {
+                    Button { confirmKill = true } label: { Text("💀 Ubij") }
+                        .tint(.pink)
+                        .help("Ubij proces tego serwisu uruchomiony poza JMR")
+                }
                 if entry.runState.isActive {
                     Button { session.stop(entry.key) } label: { Label("Stop", systemImage: "stop.fill") }
                         .tint(.red)
@@ -95,6 +102,21 @@ struct HeaderView: View {
                 GridRow {
                     label("Port")
                     portView
+                }
+            }
+            if let ext = entry.external {
+                GridRow {
+                    label("Poza JMR")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ext.summary).foregroundStyle(.pink).fontWeight(.medium)
+                        Text(ext.command)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(ext.command)
+                    }
                 }
             }
             if entry.kind == .service, let eff = entry.effective {
@@ -192,7 +214,7 @@ struct StateBadge: View {
     var body: some View {
         let text = entry.kind == .library
             ? (entry.runState == .building ? "instaluje" : entry.libraryInstalled ? "zainstalowana" : entry.runState == .failed ? "błąd" : "biblioteka")
-            : entry.runState.label
+            : entry.runsElsewhere ? "działa poza JMR" : entry.runState.label
         Text(text)
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 8)

@@ -8,6 +8,7 @@ Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja
 - buduje i uruchamia serwis (`mvn package` + `java -jar`), pokazuje port, na którym wstał,
 - jednym przyciskiem uruchamia **same testy** serwisu (`mvn test`, bez startowania aplikacji) i pokazuje wynik: ile zaliczonych, nieudanych i pominiętych,
 - **gdy brakuje jara biblioteki** (np. `commons` w wersji, której nie ma w `~/.m2`), znajduje ten projekt w katalogu, szuka w gicie wersji z `pom.xml` (tag → aktualny stan → gałęzie → historia commitów), robi z niej tymczasowy `git worktree`, wykonuje `mvn install` i ponawia build serwisu. Twój katalog roboczy biblioteki nie jest ruszany,
+- **widzi serwisy uruchomione poza JMR** (z IntelliJ, z terminala, przez agenta) i pozwala je ubić ikoną czaszki 💀,
 - robi **`git fetch` i `git pull` we wszystkich repozytoriach z katalogu** naraz (równolegle albo po kolei) i pokazuje przy każdym serwisie gałąź oraz ile commitów czeka do pobrania.
 
 ![widok](docs/screenshot.png)
@@ -67,7 +68,8 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml` oraz w konfiguracjach IntelliJ z katalogu `.run` (patrz niżej). Wersja terminalowa też z nich korzysta.
 - **Testy** (przycisk „Testy” nad logiem, `⌘U`): uruchamia `mvn test` dla wybranego serwisu, z tym samym dobudowaniem brakujących bibliotek co przy buildzie. Serwis jest wtedy w stanie „testuje”, log Mavena leci po prawej, a po zakończeniu nad logiem pojawia się wiersz „Testy” z podsumowaniem (np. „41/42 zaliczonych, 1 nieudanych”). Testy uruchamiają się zawsze, nawet gdy w ustawieniach jest „Pomijaj testy przy buildzie” albo `-DskipTests` w `jmr.toml`. Działający serwis trzeba najpierw zatrzymać.
 - **Git:** przy serwisie i bibliotece `↓N` oznacza N nowych commitów w gałęzi zdalnej. Nad logiem jest gałąź, stan (`↑` do wypchnięcia, `✎` zmienione pliki) i przyciski Fetch / Pull dla tego repozytorium. Przycisk „Git” na pasku narzędzi robi pull we wszystkich repozytoriach, a jego strzałka otwiera menu z fetch, odświeżeniem stanu i przełącznikiem „Równolegle” (wyłączony = po kolei).
-- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
+- **Serwis uruchomiony poza JMR** (np. z IntelliJ) ma różową kropkę, podpis „poza JMR · IntelliJ IDEA · PID 4321”, port, na którym słucha, i przycisk 💀. Czaszka (w wierszu albo „💀 Ubij” nad logiem) po potwierdzeniu ubija ten proces. Szczegóły w sekcji „Serwisy uruchomione poza JMR”.
+- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, ubij proces spoza JMR, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |
 |---|---|
@@ -117,6 +119,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `r` | restart z buildem |
 | `b` | sam build serwisu albo `mvn install` biblioteki |
 | `t` | same testy serwisu (`mvn test`); wynik w logu i w kolumnie stanu |
+| `k` `k` | ubij proces serwisu uruchomiony poza JMR (☠); drugie `k` w ciągu 4 s potwierdza |
 | `a` | start wszystkich serwisów |
 | `f` / `p` | git fetch / pull we wszystkich repozytoriach (gałąź i stan widać w szczegółach pod listą) |
 | `c` | kopiuj cały log wybranej pozycji do schowka |
@@ -159,6 +162,20 @@ JMR wykrywa repozytorium gita każdego projektu (kilka projektów w jednym repo 
 - Domyślnie 4 repozytoria naraz; `git_jobs` w `jmr.toml` zmienia limit (`1` = po kolei), w CLI `-j N` albo `--seq`, w aplikacji przełącznik „Równolegle”.
 - Wyjście gita trafia do logu JMR i do logów serwisów z danego repozytorium. Działający serwis nie jest restartowany sam; po pullu JMR podpowiada, które warto zrestartować.
 - Commit i push zostają poza JMR, żeby narzędzie było proste.
+
+## Serwisy uruchomione poza JMR
+
+Co 3 sekundy JMR przegląda procesy Javy w systemie (`ps`) i porty, na których słuchają (`lsof`, na Linuksie awaryjnie `ss`). Proces, którego JMR sam nie uruchomił, przypisuje do serwisu, gdy:
+
+1. w jego linii poleceń jest katalog `target/` serwisu (`target/classes` w classpath z IntelliJ albo `mvn spring-boot:run`, `target/*.jar` przy `java -jar` z terminala),
+2. albo uruchamia klasę z `@SpringBootApplication` tego serwisu (np. IntelliJ ze skróconą linią poleceń przez plik argumentów). Gdy kilka serwisów ma klasę o tej samej nazwie, rozstrzyga katalog roboczy procesu,
+3. albo słucha na porcie serwisu z `application.yml/properties`.
+
+Pomijane są procesy JMR (także buildy i testy Mavena) oraz testy Surefire/Failsafe. Źródło zgaduje z linii poleceń procesu i jego rodziców: „IntelliJ IDEA”, „Maven (spring-boot:run)”, „inny JMR”, „agent” albo „terminal / inny proces”.
+
+Taki serwis ma w TUI znaczek ☠ i stan „działa poza JMR”, w aplikacji różową kropkę i przycisk 💀. W logu serwisu pojawia się PID, źródło i pełna komenda procesu. Ubicie wysyła `SIGTERM`, a gdy proces nie skończy się w 5 sekund, `SIGKILL`. JMR ubija tylko ten jeden proces (nie jego rodzica, np. IntelliJ) i przed ubiciem sprawdza, czy pod tym PID-em nadal działa ta sama komenda. Start serwisu, który już działa gdzie indziej, nie jest blokowany, ale JMR ostrzega w logu, że port może być zajęty.
+
+Wykrywanie działa na macOS i Linuksie; na Windowsie jest wyłączone.
 
 ## Jak JMR szuka wersji biblioteki
 
