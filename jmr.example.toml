@@ -15,6 +15,7 @@ default = 21            # gdy pom.xml nie mówi, której Javy użyć
 # home = "/opt/homebrew/Cellar/maven/3.9.9/libexec"
 build_args = ["-DskipTests"]            # mvn package dla serwisów
 library_build_args = ["-DskipTests"]    # mvn install dla bibliotek
+skip_unchanged = true                   # pomijaj build przy starcie, gdy kod, biblioteki z ~/.m2 i ustawienia się nie zmieniły
 
 # Nazwa sekcji = nazwa serwisu z lewego panelu
 [services.user-service]

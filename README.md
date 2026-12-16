@@ -6,6 +6,7 @@ Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja
 - czyta z `pom.xml` każdego projektu, której Javy użyć (`maven.compiler.release`, `java.version`, konfiguracja `maven-compiler-plugin`, także z lokalnego parenta) i dobiera do niego właściwe JDK,
 - odróżnia serwisy (moduły z `@SpringBootApplication` albo `spring-boot-maven-plugin`) od bibliotek,
 - buduje i uruchamia serwis (`mvn package` + `java -jar`), pokazuje port, na którym wstał,
+- **pomija build, gdy nic się nie zmieniło** od ostatniego udanego buildu (suma kontrolna kodu, wersji lokalnych bibliotek z `~/.m2` i ustawień buildu), więc ponowny start trwa tyle, co samo `java -jar`,
 - jednym przyciskiem uruchamia **same testy** serwisu (`mvn test`, bez startowania aplikacji) i pokazuje wynik: ile zaliczonych, nieudanych i pominiętych,
 - **gdy brakuje jara biblioteki** (np. `commons` w wersji, której nie ma w `~/.m2`), znajduje ten projekt w katalogu, szuka w gicie wersji z `pom.xml` (tag → aktualny stan → gałęzie → historia commitów), robi z niej tymczasowy `git worktree`, wykonuje `mvn install` i ponawia build serwisu. Twój katalog roboczy biblioteki nie jest ruszany,
 - **widzi serwisy uruchomione poza JMR** (z IntelliJ, z terminala, przez agenta) i pozwala je ubić ikoną czaszki 💀,
@@ -71,15 +72,16 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Git:** przy serwisie i bibliotece `↓N` oznacza N nowych commitów w gałęzi zdalnej. Nad logiem jest gałąź, stan (`↑` do wypchnięcia, `✎` zmienione pliki) i przyciski Fetch / Pull dla tego repozytorium. Przycisk „Git” na pasku narzędzi robi pull we wszystkich repozytoriach, a jego strzałka otwiera menu z fetch, odświeżeniem stanu i przełącznikiem „Równolegle” (wyłączony = po kolei).
 - **Serwis uruchomiony poza JMR** (np. z IntelliJ) ma różową kropkę, podpis „poza JMR · IntelliJ IDEA · PID 4321”, port, na którym słucha, i przycisk 💀. Czaszka (w wierszu albo „💀 Ubij” nad logiem) po potwierdzeniu ubija ten proces. Szczegóły w sekcji „Serwisy uruchomione poza JMR”.
 - **Grupy** (sekcja „Grupy” nad serwisami, przycisk `+` albo `⇧⌘G`): nazwa i lista serwisów do zaznaczenia. Przycisk ▶/■ w wierszu grupy uruchamia albo zatrzymuje całą grupę, menu „Grupy” na pasku narzędzi robi to samo dla dowolnej grupy. Po wybraniu grupy po prawej widać jej serwisy (podwójne kliknięcie otwiera log serwisu) i przyciski „Uruchom grupę”, „Tylko ta grupa” (zatrzymuje serwisy spoza grupy) i „Edytuj”. Prawy klik na serwisie → „Grupy” dodaje go do grupy albo z niej usuwa. Szczegóły w sekcji „Grupy serwisów”.
-- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, grupy, ubij proces spoza JMR, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
+- Prawy klik na serwisie: start, start bez buildu, stop, restart, przebuduj i uruchom ponownie, build, uruchom testy, grupy, ubij proces spoza JMR, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |
 |---|---|
 | `⌘O` | otwórz katalog z projektami |
 | `⌘R` / `⌥⌘R` | start wybranego serwisu (z buildem / bez buildu) |
 | `⌘.` | stop wybranego serwisu |
-| `⇧⌘R` | restart |
-| `⌘B` | build serwisu albo `mvn install` biblioteki |
+| `⇧⌘R` | restart (build tylko, gdy coś się zmieniło) |
+| `⌥⇧⌘R` | przebuduj i uruchom ponownie (build zawsze, bez sprawdzania zmian) |
+| `⌘B` | build serwisu (zawsze) albo `mvn install` biblioteki |
 | `⌘U` | uruchom same testy wybranego serwisu |
 | `⌃⌘R` / `⇧⌘.` | start / stop wszystkich |
 | `⌥⌘1` … `⌥⌘9` | uruchom / zatrzymaj grupę nr 1…9 (menu „Grupy”) |
@@ -105,7 +107,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `jmr [KATALOG] --group NAZWA [--only]` | interfejs terminalowy, od razu uruchamia grupę; `--only` zatrzymuje resztę |
 | `jmr groups [KATALOG]` | lista grup serwisów i ich członków |
 | `jmr doctor [KATALOG]` | pokazuje wykryte JDK, Mavena, serwisy (z wersją Javy i portem) i biblioteki |
-| `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; `--run` od razu go uruchamia |
+| `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; sam build robi się zawsze; `--run` od razu go uruchamia i pomija build, gdy nic się nie zmieniło (`--force` wymusza) |
 | `jmr build BIBLIOTEKA [KATALOG]` | `mvn install` biblioteki z jej aktualnego stanu |
 | `jmr test SERWIS [KATALOG]` | same testy serwisu (`mvn test`) bez TUI; kod wyjścia 1, gdy testy nie przeszły |
 | `jmr env [KATALOG] [--json]` | tylko wykryte JDK, Maven i lokalne repo, bez skanowania projektów |
@@ -119,11 +121,12 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | Klawisz | Akcja |
 |---|---|
 | ↑ ↓ | wybór serwisu / biblioteki (logi po prawej przełączają się automatycznie) |
-| `s` / Enter | start (z buildem); Enter na działającym serwisie go zatrzymuje. Na grupie: start / stop całej grupy |
+| `s` / Enter | start (z buildem, pomijanym gdy kod się nie zmienił); Enter na działającym serwisie go zatrzymuje. Na grupie: start / stop całej grupy |
 | `S` | start bez buildu, jeśli w `target/` jest już jar |
 | `x` / `X` | stop wybranego (albo całej grupy) / wszystkich |
-| `r` | restart z buildem (na grupie: restart wszystkich jej serwisów) |
-| `b` | sam build serwisu albo `mvn install` biblioteki |
+| `r` | restart z buildem, pomijanym gdy kod się nie zmienił (na grupie: restart wszystkich jej serwisów) |
+| `R` | przebuduj i uruchom ponownie: build zawsze, bez sprawdzania zmian |
+| `b` | sam build serwisu (zawsze) albo `mvn install` biblioteki |
 | `t` | same testy serwisu (`mvn test`); wynik w logu i w kolumnie stanu |
 | `k` `k` | ubij proces serwisu uruchomiony poza JMR (☠); drugie `k` w ciągu 4 s potwierdza |
 | `a` | start wszystkich serwisów |
@@ -141,6 +144,21 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 ## Konfiguracja (opcjonalna)
 
 Plik `jmr.toml` w katalogu z serwisami: profile Springa, argumenty JVM, zmienne środowiskowe, wymuszone JDK, argumenty Mavena. Przykład z opisem: [`jmr.example.toml`](jmr.example.toml).
+
+### Pomijanie niepotrzebnych buildów
+
+Start i restart serwisu sprawdzają najpierw, czy od ostatniego udanego buildu coś się zmieniło. Jeśli nie, JMR od razu uruchamia jar z `target/`, a w logu pisze `⏭ Bez zmian od buildu z 14:02 16.12, pomijam build`. Jeśli tak, wypisuje co się zmieniło (np. `Zmiany: biblioteki w ~/.m2 → build`) i buduje jak zwykle.
+
+Pod uwagę brane są:
+
+- **kod i konfiguracja projektu**: suma SHA-256 zawartości wszystkich plików projektu Mavena, w którym leży serwis (wszystkie moduły, `pom.xml`, `src/`, `.mvn/`). Pomijane są `target/`, `.git/`, `.idea/`, `.jmr/`, `node_modules/`, `*.iml` i logi. Liczy się treść, nie data modyfikacji: przełączenie gałęzi tam i z powrotem albo `touch` nie wymusza buildu. Pliki, których rozmiar i data się nie zmieniły, nie są czytane ponownie, więc sprawdzenie trwa ułamek sekundy,
+- **biblioteki z `~/.m2`**: rozmiar i data jarów i pomów wszystkich zależności z `pom.xml` (także parenta spoza projektu i zależności lokalnych bibliotek z katalogu, rekurencyjnie). Gdy przebudujesz `commons` (`mvn install` w JMR albo gdziekolwiek indziej), serwisy, które go używają, zbudują się przy następnym starcie,
+- **ustawienia buildu**: komenda Mavena, argumenty (w tym pomijanie testów z ustawień serwisu i `build_args` z `jmr.toml`), wybrane JDK i `~/.m2/settings.xml`,
+- **jar w `target/`**: jeśli zniknął (`mvn clean`) albo ktoś go podmienił (np. build z IntelliJ), JMR buduje od nowa.
+
+Stan zapisuje się w `KATALOG/.jmr/build-cache.json`; usunięcie tego pliku wymusza build wszystkiego przy następnym starcie. Nieudany build nic nie zapisuje. Sam build (`b`, `⌘B`, `jmr build`) robi się zawsze, a przebudowę z uruchomieniem bez sprawdzania zmian dają `R` w TUI i `⌥⇧⌘R` w aplikacji. Całość wyłącza `skip_unchanged = false` w sekcji `[maven]` w `jmr.toml`.
+
+Zmiana w jednym module wielomodułowego projektu przebudowuje wszystkie serwisy z tego projektu (ostrożnie, bo moduły mogą od siebie zależeć). Wersje bibliotek pobieranych z sieci (np. SNAPSHOT z Nexusa) są brane z `~/.m2` w chwili startu, więc JMR nie zauważy nowego SNAPSHOT-a, którego Maven jeszcze nie ściągnął; wtedy użyj `R`.
 
 ### Profile z konfiguracji uruchomieniowych IntelliJ (`.run`)
 

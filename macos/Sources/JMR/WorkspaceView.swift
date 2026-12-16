@@ -304,6 +304,7 @@ struct EntryMenu: View {
             Button("Stop") { session.stop(entry.key) }
                 .disabled(!entry.runState.isActive)
             Button("Restart") { session.restart(entry.key) }
+            Button("Przebuduj i uruchom ponownie") { session.rebuild(entry.key) }
             Button("Build") { session.build(entry.key) }
                 .disabled(entry.runState.isActive)
             Button("Uruchom testy") { session.test(entry.key) }

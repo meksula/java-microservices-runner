@@ -57,14 +57,14 @@ def cmd_build(args) -> int:
     r = ServiceRunner(svc, ctx)
     r.log.write = lambda text: print(text, flush=True)
     if args.run:
-        r.start(build=True)
+        r.start(build=True, force=args.force)
         try:
             while r.thread and r.thread.is_alive():
                 r.thread.join(0.5)
         except KeyboardInterrupt:
             r.stop(wait=True)
         return 0 if r.state != "failed" else 1
-    r._run(build=True, run=False)
+    r._run(build=True, run=False, force=args.force or not args.run)
     print(f"[jmr] stan: {r.state} {r.message}")
     return 0 if r.state != "failed" else 1
 
@@ -193,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build", help="zbuduj serwis (z automatycznym budowaniem brakujących bibliotek) bez TUI")
     b.add_argument("service")
     b.add_argument("dir", nargs="?", default=".")
-    b.add_argument("--run", action="store_true", help="po buildzie uruchom serwis w tym terminalu")
+    b.add_argument("--run", action="store_true", help="po buildzie uruchom serwis w tym terminalu (build pomijany, gdy kod się nie zmienił)")
+    b.add_argument("--force", action="store_true", help="z --run: buduj zawsze, nawet gdy nic się nie zmieniło")
     t = sub.add_parser("test", help="uruchom same testy serwisu (mvn test) bez TUI")
     t.add_argument("service")
     t.add_argument("dir", nargs="?", default=".")

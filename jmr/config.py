@@ -33,6 +33,7 @@ class Config:
     default_java: int = DEFAULT_JAVA
     build_args: list[str] = field(default_factory=lambda: ["-DskipTests"])
     library_build_args: list[str] = field(default_factory=lambda: ["-DskipTests"])
+    skip_unchanged: bool = True
     jvm_args: list[str] = field(default_factory=list)
     git_fetch: bool = True
     git_jobs: int = 4
@@ -71,6 +72,7 @@ def load_config(root: Path) -> Config:
         cfg.build_args = list(mvn["build_args"])
     if "library_build_args" in mvn:
         cfg.library_build_args = list(mvn["library_build_args"])
+    cfg.skip_unchanged = bool(mvn.get("skip_unchanged", cfg.skip_unchanged))
     general = data.get("jmr", {})
     cfg.git_fetch = bool(general.get("git_fetch", cfg.git_fetch))
     cfg.git_jobs = max(1, int(general.get("git_jobs", cfg.git_jobs)))
