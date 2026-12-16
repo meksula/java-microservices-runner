@@ -402,12 +402,12 @@ class Server:
             except SettingsError as e:
                 self.notice(str(e), "error")
         elif cmd == "start" and r:
-            if not r.start(build=bool(msg.get("build", True))):
+            if not r.start(build=bool(msg.get("build", True)), force=bool(msg.get("force", False))):
                 self.notice(f"{r.name} już działa", "warning")
         elif cmd == "stop" and r:
             r.stop()
         elif cmd == "restart" and r:
-            r.restart(build=bool(msg.get("build", True)))
+            r.restart(build=bool(msg.get("build", True)), force=bool(msg.get("force", False)))
         elif cmd == "build":
             if r:
                 if not r.build_only():

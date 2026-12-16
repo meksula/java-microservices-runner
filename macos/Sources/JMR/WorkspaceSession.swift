@@ -160,6 +160,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     func stop(_ key: String) { engine.send(.stop(key: key)) }
     func restart(_ key: String) { engine.send(.restart(key: key, build: true)) }
     func build(_ key: String) { engine.send(.build(key: key)) }
+    func rebuild(_ key: String) { engine.send(.rebuild(key: key)) }
     func test(_ key: String) { engine.send(.test(key: key)) }
     func killExternal(_ entry: Entry) {
         if let ext = entry.external { engine.send(.killExternal(key: entry.key, pid: ext.pid)) }

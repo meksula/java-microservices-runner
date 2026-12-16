@@ -96,6 +96,7 @@ class JmrApp(App):
         Binding("S", "start_fast", "Start bez buildu"),
         Binding("x", "stop", "Stop"),
         Binding("r", "restart", "Restart"),
+        Binding("R", "rebuild", "Przebuduj i restart", show=False),
         Binding("b", "build", "Build"),
         Binding("t", "test", "Testy"),
         Binding("o", "start_only", "Tylko ta grupa"),
@@ -462,6 +463,13 @@ class JmrApp(App):
         r = self._current_runner()
         if r and not r.start(build=False):
             self.notify(f"{r.name} już działa", severity="warning")
+
+    def action_rebuild(self) -> None:
+        r = self._current_runner()
+        if r is None:
+            self.notify("'R' działa na serwisie: build bez sprawdzania zmian i (re)start", severity="warning")
+            return
+        r.restart(build=True, force=True)
 
     def action_start_only(self) -> None:
         if self.selected.startswith("grp:"):

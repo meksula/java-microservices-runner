@@ -46,6 +46,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(cmd?["pid"] as? Int, 4321)
     }
 
+    func testRebuildCommand() throws {
+        let cmd = try JSONSerialization.jsonObject(with: EngineCommand.rebuild(key: "svc:orders").encoded()) as? [String: Any]
+        XCTAssertEqual(cmd?["cmd"] as? String, "restart")
+        XCTAssertEqual(cmd?["build"] as? Bool, true)
+        XCTAssertEqual(cmd?["force"] as? Bool, true)
+    }
+
     func testGroups() throws {
         let json = """
         {"type":"groups","groups":[{"name":"e2e","services":["orders","billing","ghost"],"missing":["ghost"],

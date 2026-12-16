@@ -297,6 +297,8 @@ public enum EngineCommand: Equatable, Sendable {
     case start(key: String, build: Bool)
     case stop(key: String)
     case restart(key: String, build: Bool)
+    /// Builds even when the engine's checksum says nothing changed, then (re)starts.
+    case rebuild(key: String)
     case build(key: String)
     case test(key: String)
     /// Kills the foreign process of a service; pid guards against killing a process that replaced it.
@@ -326,6 +328,7 @@ public enum EngineCommand: Equatable, Sendable {
         case let .start(key, build): return ["cmd": "start", "key": key, "build": build]
         case let .stop(key): return ["cmd": "stop", "key": key]
         case let .restart(key, build): return ["cmd": "restart", "key": key, "build": build]
+        case let .rebuild(key): return ["cmd": "restart", "key": key, "build": true, "force": true]
         case let .build(key): return ["cmd": "build", "key": key]
         case let .test(key): return ["cmd": "test", "key": key]
         case let .killExternal(key, pid): return ["cmd": "kill_external", "key": key, "pid": pid]

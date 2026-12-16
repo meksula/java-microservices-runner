@@ -71,6 +71,9 @@ struct JMRCommands: Commands {
             Button("Restart") { model.withSelection { $0.restart($1.key) } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(service == nil)
+            Button("Przebuduj i uruchom ponownie") { model.withSelection { $0.rebuild($1.key) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift, .option])
+                .disabled(service == nil)
             Button(entry?.kind == .library ? "Zainstaluj bibliotekę (mvn install)" : "Build") { model.withSelection { $0.build($1.key) } }
                 .keyboardShortcut("b")
                 .disabled(entry == nil || entry?.kind == .system)

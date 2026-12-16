@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from .buildcache import BuildCache
 from .config import Config, load_config
 from .external import ExternalProcess, kill_external
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
@@ -90,6 +91,7 @@ class Context:
     library_logs: dict[str, LogBuffer] = field(default_factory=dict)
     builder: LibraryBuilder | None = None
     settings: SettingsStore | None = None
+    build_cache: BuildCache | None = None
 
     @classmethod
     def create(cls, root: Path, log_to_files: bool = True) -> "Context":
@@ -109,6 +111,8 @@ class Context:
         )
         ctx.builder = LibraryBuilder(ctx)
         ctx.settings = SettingsStore(root)
+        if config.skip_unchanged:
+            ctx.build_cache = BuildCache(root, ctx.local_repo, ctx.workspace)
         config.warnings.extend(ctx.settings.warnings)
         if log_to_files:
             for p in ctx.workspace.libraries:
@@ -260,7 +264,7 @@ class ServiceRunner:
             self.external = None
         return ok, msg
 
-    def start(self, build: bool = True) -> bool:
+    def start(self, build: bool = True, force: bool = False) -> bool:
         with self.lock:
             if self.active:
                 return False
@@ -270,7 +274,7 @@ class ServiceRunner:
             self.holder.reset()
             self.ports = []
             self.message = ""
-            self.thread = threading.Thread(target=self._run, args=(build,), daemon=True, name=f"jmr-{self.name}")
+            self.thread = threading.Thread(target=self._run, args=(build, True, force), daemon=True, name=f"jmr-{self.name}")
             self.thread.start()
             return True
 
@@ -281,7 +285,7 @@ class ServiceRunner:
             self.state = BUILDING
             self.holder.reset()
             self.message = ""
-            self.thread = threading.Thread(target=self._run, args=(True, False), daemon=True)
+            self.thread = threading.Thread(target=self._run, args=(True, False, True), daemon=True)
             self.thread.start()
             return True
 
@@ -312,15 +316,15 @@ class ServiceRunner:
             if self.thread:
                 self.thread.join(timeout=5)
 
-    def restart(self, build: bool = True) -> None:
+    def restart(self, build: bool = True, force: bool = False) -> None:
         def go() -> None:
             self.stop(wait=True)
             if self.thread:
                 self.thread.join(timeout=30)
-            self.start(build)
+            self.start(build, force)
         threading.Thread(target=go, daemon=True).start()
 
-    def _run(self, build: bool, run: bool = True) -> None:
+    def _run(self, build: bool, run: bool = True, force: bool = False) -> None:
         try:
             major = self.java_major()
             self.java, warn = pick_java(self.ctx.javas, major, self.ctx.config.java_homes)
@@ -329,12 +333,24 @@ class ServiceRunner:
             if self.java is None:
                 raise BuildFailed(f"Brak JDK {major}")
             jar = None if build else find_runnable_jar(self.service.dir)
+            sources = None
+            if build and not force:
+                jar, sources = self._up_to_date_jar()
             if jar is None:
                 self.state = BUILDING
+                cache = self.ctx.build_cache
+                if cache:
+                    cache.forget(self.name)
+                    if sources is None:
+                        sources = self._safe_digest(lambda: cache.sources_digest(self.service.project))
                 self._build()
                 jar = find_runnable_jar(self.service.dir)
                 if jar is None:
                     raise BuildFailed(f"Build OK, ale nie znalazłem wykonywalnego jara w {self.service.dir / 'target'}")
+                if cache and sources is not None:
+                    inputs = self._safe_digest(lambda: cache.inputs(self.service.project, self._build_key(), sources))
+                    if inputs is not None:
+                        cache.record(self.name, inputs, jar)
             if not run:
                 self.state = STOPPED
                 self.message = "Zbudowano"
@@ -379,6 +395,38 @@ class ServiceRunner:
             self.state = FAILED
             self.message = f"Błąd: {e}"
             self._say(f"✗ Nieoczekiwany błąd: {e!r}")
+
+    def _build_key(self) -> list[str]:
+        mvn = maven_for_project(self.service.project.root, self.ctx.maven)
+        return [
+            " ".join(mvn.command) if mvn else "-",
+            "package", *self.build_args(), self.service.module.rel or ".",
+            str(self.java.home) if self.java else "-", str(self.java.version) if self.java else "-",
+        ]
+
+    def _safe_digest(self, fn):
+        try:
+            return fn()
+        except Exception as e:
+            self._say(f"⚠ Nie udało się policzyć sumy kontrolnej ({e!r}), build bez pamięci podręcznej")
+            return None
+
+    def _up_to_date_jar(self) -> tuple[Path | None, str | None]:
+        cache = self.ctx.build_cache
+        if cache is None:
+            return None, None
+        inputs = self._safe_digest(lambda: cache.inputs(self.service.project, self._build_key()))
+        if inputs is None:
+            return None, None
+        jar, changed = cache.check(self.name, inputs)
+        if jar is not None:
+            at = cache.built_at(self.name)
+            when = time.strftime("%H:%M %d.%m", time.localtime(at)) if at else "?"
+            self._say(f"⏭ Bez zmian od buildu z {when}, pomijam build ({jar.name})")
+            self.message = "Bez zmian, build pominięty"
+            return jar, inputs.sources
+        self._say(f"Zmiany: {', '.join(changed)} → build")
+        return None, inputs.sources
 
     def _maven(self) -> MavenInstall:
         mvn = maven_for_project(self.service.project.root, self.ctx.maven)
