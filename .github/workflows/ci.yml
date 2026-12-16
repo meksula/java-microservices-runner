@@ -35,3 +35,46 @@ jobs:
         with:
           name: JMR-macos
           path: macos/dist/JMR-macos.zip
+
+  macos-screenshot:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    needs: macos-app
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Build app
+        working-directory: macos
+        run: ./build-app.sh
+      - name: Run app on sample workspace and take screenshots
+        run: |
+          brew list python@3.12 >/dev/null 2>&1 || true
+          .github/scripts/sample-workspace.sh "$RUNNER_TEMP/ws"
+          export JMR_ENGINE="$PWD/jmr.sh"
+          ./jmr.sh env
+          macos/dist/JMR.app/Contents/MacOS/JMR "$RUNNER_TEMP/ws" --start-all > "$RUNNER_TEMP/app.log" 2>&1 &
+          APP=$!
+          for i in $(seq 1 60); do
+            sleep 5
+            if curl -s -o /dev/null localhost:18081 && curl -s -o /dev/null localhost:18082; then echo "services up after $((i*5))s"; break; fi
+          done
+          sleep 5
+          mkdir -p shots
+          osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$APP"') to true' || true
+          sleep 2
+          screencapture -x shots/workspace.png
+          kill -TERM $APP || true
+          sleep 15
+          cat "$RUNNER_TEMP/app.log" | tail -50
+          tail -40 "$RUNNER_TEMP/ws/.jmr/logs/jmr.log" || true
+          if curl -s -o /dev/null localhost:18081; then echo "::warning::service still running after app exit"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/

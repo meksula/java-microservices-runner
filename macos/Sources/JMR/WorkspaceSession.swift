@@ -99,6 +99,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
                 show(Notice(level: .warning, text: "Wersja protokołu silnika (\(h.protocol)) różni się od aplikacji (\(supportedProtocol)). Zaktualizuj repozytorium JMR."))
             }
             if selection == nil { selection = services.first?.key ?? "jmr" }
+            if CommandLine.arguments.contains("--start-all") { startAll() }
         case let .entries(list):
             entries = list
         case let .log(key, lines, reset):
