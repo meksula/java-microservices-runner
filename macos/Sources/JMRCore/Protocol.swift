@@ -7,11 +7,11 @@ public enum EntryKind: String, Codable, Sendable {
 }
 
 public enum RunState: String, Sendable {
-    case stopped, building, starting, running, stopping, failed
+    case stopped, building, testing, starting, running, stopping, failed
 
     public var isActive: Bool {
         switch self {
-        case .building, .starting, .running, .stopping: return true
+        case .building, .testing, .starting, .running, .stopping: return true
         case .stopped, .failed: return false
         }
     }
@@ -20,6 +20,7 @@ public enum RunState: String, Sendable {
         switch self {
         case .stopped: return "zatrzymany"
         case .building: return "buduje"
+        case .testing: return "testuje"
         case .starting: return "startuje"
         case .running: return "działa"
         case .stopping: return "zatrzymuje"
@@ -67,6 +68,35 @@ public struct EffectiveSettings: Codable, Equatable, Sendable {
     public var args: [String]
     public var buildArgs: [String]
     public var skipTests: Bool
+    public var testArgs: [String]?
+}
+
+/// Surefire totals of the last test run (`Tests run: …` summary lines).
+public struct TestSummary: Codable, Equatable, Sendable {
+    public var run: Int
+    public var failures: Int
+    public var errors: Int
+    public var skipped: Int
+
+    public init(run: Int, failures: Int = 0, errors: Int = 0, skipped: Int = 0) {
+        self.run = run
+        self.failures = failures
+        self.errors = errors
+        self.skipped = skipped
+    }
+
+    public var failed: Int { failures + errors }
+    public var passed: Int { max(0, run - failed - skipped) }
+    public var executed: Int { run - skipped }
+    public var succeeded: Bool { failed == 0 }
+
+    public var text: String {
+        var parts = ["\(passed)/\(executed) zaliczonych"]
+        if failures > 0 { parts.append("\(failures) nieudanych") }
+        if errors > 0 { parts.append("\(errors) błędów") }
+        if skipped > 0 { parts.append("\(skipped) pominiętych") }
+        return parts.joined(separator: ", ")
+    }
 }
 
 /// Git state of the repository a project lives in (shared by all projects of that repository).
@@ -112,6 +142,7 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var availableProfiles: [String]?
     public var settings: ServiceSettings?
     public var effective: EffectiveSettings?
+    public var tests: TestSummary?
     public var git: GitInfo?
 
     public var id: String { key }
@@ -203,6 +234,7 @@ public enum EngineCommand: Equatable, Sendable {
     case stop(key: String)
     case restart(key: String, build: Bool)
     case build(key: String)
+    case test(key: String)
     case clear(key: String)
     case configure(key: String, settings: ServiceSettings)
     case startAll(build: Bool)
@@ -220,6 +252,7 @@ public enum EngineCommand: Equatable, Sendable {
         case let .stop(key): return ["cmd": "stop", "key": key]
         case let .restart(key, build): return ["cmd": "restart", "key": key, "build": build]
         case let .build(key): return ["cmd": "build", "key": key]
+        case let .test(key): return ["cmd": "test", "key": key]
         case let .clear(key): return ["cmd": "clear", "key": key]
         case let .configure(key, settings): return ["cmd": "configure", "key": key, "settings": settings.json]
         case let .startAll(build): return ["cmd": "start_all", "build": build]

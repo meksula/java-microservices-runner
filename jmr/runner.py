@@ -6,6 +6,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .config import Config, load_config
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
@@ -18,13 +19,57 @@ from .workspace import Project, Service, Workspace, configured_port, scan
 _PORT = re.compile(r"(?:Tomcat|Jetty|Netty|Undertow)\S* started on port(?:\(s\))?:?\s*(\d+)")
 _STARTED = re.compile(r"Started \S+ in [\d.,]+ seconds")
 _PORT_IN_USE = re.compile(r"Port (\d+) was already in use|Address already in use")
+_TESTS_RUN = re.compile(r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+),\s*Skipped:\s*(\d+)(.*)$")
 
 STOPPED, BUILDING, STARTING, RUNNING, STOPPING, FAILED = "stopped", "building", "starting", "running", "stopping", "failed"
-ACTIVE = {BUILDING, STARTING, RUNNING, STOPPING}
+TESTING = "testing"
+ACTIVE = {BUILDING, TESTING, STARTING, RUNNING, STOPPING}
 
 
 class BuildFailed(Exception):
     pass
+
+
+@dataclass
+class TestSummary:
+    run: int = 0
+    failures: int = 0
+    errors: int = 0
+    skipped: int = 0
+    seen: bool = False
+
+    def feed(self, line: str) -> None:
+        m = _TESTS_RUN.search(line)
+        if not m or " in " in m.group(5) or "Time elapsed" in m.group(5):
+            return
+        self.seen = True
+        self.run += int(m.group(1))
+        self.failures += int(m.group(2))
+        self.errors += int(m.group(3))
+        self.skipped += int(m.group(4))
+
+    @property
+    def failed(self) -> int:
+        return self.failures + self.errors
+
+    @property
+    def passed(self) -> int:
+        return max(0, self.run - self.failed - self.skipped)
+
+    def describe(self) -> str:
+        if not self.seen:
+            return "brak testów"
+        parts = [f"{self.passed}/{self.run - self.skipped} zaliczonych"]
+        if self.failures:
+            parts.append(f"{self.failures} nieudanych")
+        if self.errors:
+            parts.append(f"{self.errors} błędów")
+        if self.skipped:
+            parts.append(f"{self.skipped} pominiętych")
+        return ", ".join(parts)
+
+    def to_json(self) -> dict:
+        return {"run": self.run, "failures": self.failures, "errors": self.errors, "skipped": self.skipped}
 
 
 def _safe(name: str) -> str:
@@ -141,6 +186,7 @@ class ServiceRunner:
         self.message = ""
         self.java: JavaInstall | None = None
         self.started_at: float | None = None
+        self.tests: TestSummary | None = None
         self.holder = ProcessHolder()
         self.thread: threading.Thread | None = None
         self.process = None
@@ -215,6 +261,21 @@ class ServiceRunner:
             self.thread.start()
             return True
 
+    def run_tests(self) -> bool:
+        with self.lock:
+            if self.active:
+                return False
+            self.state = TESTING
+            self.holder.reset()
+            self.message = ""
+            self.tests = None
+            self.thread = threading.Thread(target=self._run_tests, daemon=True, name=f"jmr-test-{self.name}")
+            self.thread.start()
+            return True
+
+    def test_args(self) -> list[str]:
+        return apply_skip_tests(self.ctx.config.build_args, False)
+
     def stop(self, wait: bool = False) -> None:
         if not self.active:
             return
@@ -268,13 +329,41 @@ class ServiceRunner:
             self.message = f"Błąd: {e}"
             self._say(f"✗ Nieoczekiwany błąd: {e!r}")
 
+    def _run_tests(self) -> None:
+        summary = TestSummary()
+        self.tests = summary
+        try:
+            major = self.java_major()
+            self.java, warn = pick_java(self.ctx.javas, major, self.ctx.config.java_homes)
+            if warn:
+                self._say(f"⚠ {warn}")
+            if self.java is None:
+                raise BuildFailed(f"Brak JDK {major}")
+            self._build(goal="test", args=self.test_args(), on_line=summary.feed, label="Testy")
+            self.state = STOPPED
+            self.message = f"✓ Testy: {summary.describe()}"
+            self._say(self.message)
+        except Cancelled:
+            self.state = STOPPED
+            self.message = "Testy przerwane"
+            self._say(self.message)
+        except BuildFailed as e:
+            self.state = FAILED
+            self.message = f"✗ Testy: {summary.describe()}" if summary.failed else str(e)
+            self._say(f"✗ {e}" if not summary.failed else self.message)
+        except Exception as e:
+            self.state = FAILED
+            self.message = f"Błąd: {e}"
+            self._say(f"✗ Nieoczekiwany błąd: {e!r}")
+
     def _maven(self) -> MavenInstall:
         mvn = maven_for_project(self.service.project.root, self.ctx.maven)
         if mvn is None:
             raise BuildFailed("Nie znaleziono Mavena (ustaw [maven] home w jmr.toml)")
         return mvn
 
-    def _build(self) -> None:
+    def _build(self, goal: str = "package", args: list[str] | None = None,
+               on_line: Callable[[str], None] | None = None, label: str = "Build") -> None:
         project: Project = self.service.project
         builder = self.ctx.builder
         assert builder is not None
@@ -286,7 +375,7 @@ class ServiceRunner:
             errs = builder.ensure(pre, self.log.write, self.holder)
             for e in errs:
                 self._say(f"⚠ {e}")
-        cmd = [*mvn.command, "-B", "package", *self.build_args()]
+        cmd = [*mvn.command, "-B", goal, *(self.build_args() if args is None else args)]
         if self.service.module.rel:
             cmd += ["-pl", self.service.module.rel, "-am"]
         env = java_env(self.java)
@@ -296,16 +385,18 @@ class ServiceRunner:
             missing: list[Coord] = []
             packages: set[str] = set()
 
-            def on_line(line: str) -> None:
+            def handle(line: str) -> None:
                 self.log.write(line)
+                if on_line:
+                    on_line(line)
                 missing.extend(parse_missing(line))
                 pkg = parse_missing_package(line)
                 if pkg:
                     packages.add(pkg)
 
-            code = run_streaming(cmd, project.root, env, on_line, self.holder)
+            code = run_streaming(cmd, project.root, env, handle, self.holder)
             if code == 0:
-                self._say("✓ Build OK")
+                self._say(f"✓ {label} OK")
                 return
             missing = [c for c in missing if c.ga not in own]
             if missing:
@@ -323,8 +414,8 @@ class ServiceRunner:
                     if errs:
                         raise BuildFailed("; ".join(errs))
                     continue
-            raise BuildFailed(f"Build nie powiódł się (kod {code}), szczegóły w logu")
-        raise BuildFailed("Build nie powiódł się po kilku próbach")
+            raise BuildFailed(f"{label} nie powiódł się (kod {code}), szczegóły w logu")
+        raise BuildFailed(f"{label} nie powiódł się po kilku próbach")
 
     def _libs_for_packages(self, packages: set[str], own: set) -> list[Coord]:
         out = []

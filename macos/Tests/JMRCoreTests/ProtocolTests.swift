@@ -229,3 +229,38 @@ final class ArgSplitterTests: XCTestCase {
         XCTAssertEqual(ArgSplitter.split(ArgSplitter.join(args)), args)
     }
 }
+
+final class TestRunProtocolTests: XCTestCase {
+    func testDecodeTestingStateAndSummary() throws {
+        let json = """
+        {"type":"entries","entries":[{"key":"svc:a","kind":"service","name":"a","state":"testing","message":"","ports":[],
+          "tests":{"run":10,"failures":1,"errors":1,"skipped":1},
+          "effective":{"profiles":null,"tomlProfiles":null,"jvmArgs":[],"args":[],"buildArgs":["-DskipTests"],"skipTests":true,"testArgs":[]}}]}
+        """
+        guard case let .entries(list) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(list[0].runState, .testing)
+        XCTAssertTrue(list[0].runState.isActive)
+        XCTAssertEqual(list[0].runState.label, "testuje")
+        let t = try XCTUnwrap(list[0].tests)
+        XCTAssertEqual(t.passed, 7)
+        XCTAssertFalse(t.succeeded)
+        XCTAssertEqual(t.text, "7/9 zaliczonych, 1 nieudanych, 1 błędów, 1 pominiętych")
+        XCTAssertEqual(list[0].effective?.testArgs, [])
+    }
+
+    func testOlderEngineWithoutTestFields() throws {
+        let json = """
+        {"type":"entries","entries":[{"key":"svc:a","kind":"service","name":"a","state":"stopped","message":"","ports":[],
+          "effective":{"profiles":null,"tomlProfiles":null,"jvmArgs":[],"args":[],"buildArgs":[],"skipTests":false}}]}
+        """
+        guard case let .entries(list) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertNil(list[0].tests)
+        XCTAssertNil(list[0].effective?.testArgs)
+    }
+
+    func testTestCommandEncoding() {
+        XCTAssertEqual(String(decoding: EngineCommand.test(key: "svc:a").encoded(), as: UTF8.self), "{\"cmd\":\"test\",\"key\":\"svc:a\"}\n")
+        XCTAssertTrue(TestSummary(run: 3, skipped: 1).succeeded)
+        XCTAssertEqual(TestSummary(run: 3, skipped: 1).text, "2/2 zaliczonych, 1 pominiętych")
+    }
+}

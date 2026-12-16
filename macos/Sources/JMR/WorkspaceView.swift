@@ -254,6 +254,8 @@ struct EntryMenu: View {
             Button("Restart") { session.restart(entry.key) }
             Button("Build") { session.build(entry.key) }
                 .disabled(entry.runState.isActive)
+            Button("Uruchom testy") { session.test(entry.key) }
+                .disabled(entry.runState.isActive)
             if let port = entry.port ?? entry.expectedPort {
                 Divider()
                 Button("Otwórz http://localhost:\(port)") { openURL("http://localhost:\(port)") }

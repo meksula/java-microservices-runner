@@ -16,12 +16,13 @@ from textual.widgets import Footer, Header, Label, ListItem, ListView, Log, Stat
 
 from .proc import LogBuffer
 from .vcs import FETCH, PULL, RepoSet, summarize
-from .runner import ACTIVE, BUILDING, FAILED, RUNNING, STARTING, STOPPED, STOPPING, Context, ServiceRunner
+from .runner import ACTIVE, BUILDING, FAILED, RUNNING, STARTING, STOPPED, STOPPING, TESTING, Context, ServiceRunner
 
 STATE_STYLE = {
     RUNNING: ("●", "green", "działa"),
     STARTING: ("◐", "yellow", "startuje"),
     BUILDING: ("⚒", "cyan", "buduje"),
+    TESTING: ("⚗", "magenta", "testuje"),
     STOPPING: ("◑", "yellow", "zatrzymuje"),
     FAILED: ("✗", "red", "błąd"),
     STOPPED: ("○", "grey50", "zatrzymany"),
@@ -87,6 +88,7 @@ class JmrApp(App):
         Binding("x", "stop", "Stop"),
         Binding("r", "restart", "Restart"),
         Binding("b", "build", "Build"),
+        Binding("t", "test", "Testy"),
         Binding("a", "start_all", "Start wszystkie"),
         Binding("X", "stop_all", "Stop wszystkie"),
         Binding("f", "git_fetch", "Fetch"),
@@ -343,6 +345,11 @@ class JmrApp(App):
                 st.message = "ok" if ok else "błąd"
 
             threading.Thread(target=go, daemon=True).start()
+
+    def action_test(self) -> None:
+        r = self._current_runner()
+        if r and not r.run_tests():
+            self.notify(f"{r.name} jest aktywny, najpierw zatrzymaj", severity="warning")
 
     def action_start_all(self) -> None:
         for r in self.runners.values():

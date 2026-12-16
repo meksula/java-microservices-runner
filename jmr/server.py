@@ -16,7 +16,7 @@ from .vcs import FETCH, PULL, Repo, RepoSet, summarize
 from .workspace import available_profiles
 
 PROTOCOL = 1
-COMMANDS = {"configure", "start", "stop", "restart", "build", "clear", "start_all", "stop_all", "ping", "quit",
+COMMANDS = {"configure", "start", "stop", "restart", "build", "test", "clear", "start_all", "stop_all", "ping", "quit",
             "git_fetch", "git_pull", "git_status"}
 
 
@@ -93,6 +93,7 @@ class Server:
                 "git": self.git_info(r.service.project.name),
                 "availableProfiles": self.profiles_for(r),
                 "settings": r.settings.to_json(),
+                "tests": r.tests.to_json() if r.tests and r.tests.seen else None,
                 "effective": {
                     "profiles": r.profiles,
                     "tomlProfiles": r.cfg.profiles,
@@ -102,6 +103,7 @@ class Server:
                     "args": r.program_args(),
                     "buildArgs": r.build_args(),
                     "skipTests": skips_tests(r.build_args()),
+                    "testArgs": r.test_args(),
                 },
             }
         if key.startswith("lib:"):
@@ -326,6 +328,11 @@ class Server:
                     self.notice(f"{r.name} jest aktywny, najpierw go zatrzymaj", "warning")
             elif key and key.startswith("lib:"):
                 self.build_library(key[4:])
+        elif cmd == "test":
+            if r is None:
+                self.notice(f"Testy można uruchomić tylko dla serwisów ({key})", "error")
+            elif not r.run_tests():
+                self.notice(f"{r.name} jest aktywny, najpierw go zatrzymaj", "warning")
         elif cmd == "clear" and key:
             if key == "jmr" or key[4:] in self.runners or key[4:] in self.libs:
                 self.buffer(key).clear()
