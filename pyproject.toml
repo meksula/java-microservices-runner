@@ -9,7 +9,7 @@ description = "Java Microservices Runner: terminalowy runner mikroserwisów Spri
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "textual>=2.0,<9",
+    "textual>=8.2.8,<9",
     "tomli>=2.0; python_version < '3.11'",
 ]
 
