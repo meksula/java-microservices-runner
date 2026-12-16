@@ -40,8 +40,13 @@ struct RunSettingsView: View {
                     Text("Wykryte z application-*.yml/properties. Kolejność ma znaczenie: późniejszy profil nadpisuje wcześniejszy.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if let toml = entry.effective?.tomlProfiles, profiles.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text("Puste = profile z jmr.toml: \(toml)").font(.caption).foregroundStyle(.secondary)
+                if profiles.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if let toml = entry.effective?.tomlProfiles {
+                        Text("Puste = profile z jmr.toml: \(toml)").font(.caption).foregroundStyle(.secondary)
+                    } else if let run = entry.effective?.runProfiles {
+                        Text("Puste = profile z konfiguracji IntelliJ \(entry.effective?.runConfig ?? ".run"): \(run)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -183,7 +188,7 @@ struct RunSettingsView: View {
         if let xms = s.xms { java.append("-Xms\(xms)") }
         if let xmx = s.xmx { java.append("-Xmx\(xmx)") }
         java += s.jvmArgs
-        if let p = s.profiles ?? entry.effective?.tomlProfiles { java.append("-Dspring.profiles.active=\(p)") }
+        if let p = s.profiles ?? entry.effective?.tomlProfiles ?? entry.effective?.runProfiles { java.append("-Dspring.profiles.active=\(p)") }
         java += ["-jar", "\(entry.name).jar"] + s.args
         let mvn = "mvn package" + (skipTests ? " -DskipTests" : "")
         return "\(mvn)\n\(java.joined(separator: " "))"

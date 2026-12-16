@@ -91,6 +91,7 @@ def test_configure_command(tmp_path):
     e = srv.entry("svc:orders")
     assert e["settings"]["xmx"] == "2048M"
     assert e["availableProfiles"] == ["local"]
-    assert e["effective"] == {"profiles": "local", "tomlProfiles": None, "jvmArgs": ["-Xms512M", "-Xmx2048M"],
+    assert e["effective"] == {"profiles": "local", "tomlProfiles": None, "runProfiles": None,
+                              "runConfig": None, "jvmArgs": ["-Xms512M", "-Xmx2048M"],
                               "args": [], "buildArgs": [], "skipTests": False}
     assert Context.create(tmp_path, log_to_files=False).settings.get("orders").profiles == "local"

@@ -96,6 +96,8 @@ class Server:
                 "effective": {
                     "profiles": r.profiles,
                     "tomlProfiles": r.cfg.profiles,
+                    "runProfiles": r.service.run_profiles,
+                    "runConfig": r.service.run_config.describe(self.ctx.root) if r.service.run_config else None,
                     "jvmArgs": r.jvm_args(),
                     "args": r.program_args(),
                     "buildArgs": r.build_args(),
