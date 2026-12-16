@@ -8,6 +8,7 @@ extension RunState {
         case .running: return .green
         case .starting, .stopping: return .yellow
         case .building: return .cyan
+        case .testing: return .purple
         case .failed: return .red
         case .stopped: return .secondary
         }
@@ -19,6 +20,7 @@ extension RunState {
         case .starting: return "circle.lefthalf.filled"
         case .stopping: return "circle.righthalf.filled"
         case .building: return "hammer.fill"
+        case .testing: return "testtube.2"
         case .failed: return "xmark.circle.fill"
         case .stopped: return "circle"
         }

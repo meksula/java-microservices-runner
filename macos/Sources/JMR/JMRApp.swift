@@ -74,6 +74,9 @@ struct JMRCommands: Commands {
             Button(entry?.kind == .library ? "Zainstaluj bibliotekę (mvn install)" : "Build") { model.withSelection { $0.build($1.key) } }
                 .keyboardShortcut("b")
                 .disabled(entry == nil || entry?.kind == .system)
+            Button("Uruchom testy") { model.withSelection { $0.test($1.key) } }
+                .keyboardShortcut("u")
+                .disabled(service == nil || service?.runState.isActive == true)
             Divider()
             Button("Uruchom wszystkie") { model.session?.startAll() }
                 .keyboardShortcut("r", modifiers: [.command, .control])

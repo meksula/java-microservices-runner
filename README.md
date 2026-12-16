@@ -6,6 +6,7 @@ Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja
 - czyta z `pom.xml` każdego projektu, której Javy użyć (`maven.compiler.release`, `java.version`, konfiguracja `maven-compiler-plugin`, także z lokalnego parenta) i dobiera do niego właściwe JDK,
 - odróżnia serwisy (moduły z `@SpringBootApplication` albo `spring-boot-maven-plugin`) od bibliotek,
 - buduje i uruchamia serwis (`mvn package` + `java -jar`), pokazuje port, na którym wstał,
+- jednym przyciskiem uruchamia **same testy** serwisu (`mvn test`, bez startowania aplikacji) i pokazuje wynik: ile zaliczonych, nieudanych i pominiętych,
 - **gdy brakuje jara biblioteki** (np. `commons` w wersji, której nie ma w `~/.m2`), znajduje ten projekt w katalogu, szuka w gicie wersji z `pom.xml` (tag → aktualny stan → gałęzie → historia commitów), robi z niej tymczasowy `git worktree`, wykonuje `mvn install` i ponawia build serwisu. Twój katalog roboczy biblioteki nie jest ruszany.
 
 ![widok](docs/screenshot.png)
@@ -63,7 +64,8 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
 - **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
 - **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml`. Wersja terminalowa też z nich korzysta.
-- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
+- **Testy** (przycisk „Testy” nad logiem, `⌘U`): uruchamia `mvn test` dla wybranego serwisu, z tym samym dobudowaniem brakujących bibliotek co przy buildzie. Serwis jest wtedy w stanie „testuje”, log Mavena leci po prawej, a po zakończeniu nad logiem pojawia się wiersz „Testy” z podsumowaniem (np. „41/42 zaliczonych, 1 nieudanych”). Testy uruchamiają się zawsze, nawet gdy w ustawieniach jest „Pomijaj testy przy buildzie” albo `-DskipTests` w `jmr.toml`. Działający serwis trzeba najpierw zatrzymać.
+- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |
 |---|---|
@@ -72,6 +74,7 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 | `⌘.` | stop wybranego serwisu |
 | `⇧⌘R` | restart |
 | `⌘B` | build serwisu albo `mvn install` biblioteki |
+| `⌘U` | uruchom same testy wybranego serwisu |
 | `⌃⌘R` / `⇧⌘.` | start / stop wszystkich |
 | `⇧⌘C` | kopiuj cały log |
 | `⌘K` | wyczyść log |
@@ -93,6 +96,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `jmr doctor [KATALOG]` | pokazuje wykryte JDK, Mavena, serwisy (z wersją Javy i portem) i biblioteki |
 | `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; `--run` od razu go uruchamia |
 | `jmr build BIBLIOTEKA [KATALOG]` | `mvn install` biblioteki z jej aktualnego stanu |
+| `jmr test SERWIS [KATALOG]` | same testy serwisu (`mvn test`) bez TUI; kod wyjścia 1, gdy testy nie przeszły |
 | `jmr env [KATALOG] [--json]` | tylko wykryte JDK, Maven i lokalne repo, bez skanowania projektów |
 | `jmr serve [KATALOG]` | tryb bez interfejsu dla aplikacji macOS: komendy i zdarzenia JSON na stdin/stdout |
 
@@ -106,6 +110,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `x` / `X` | stop wybranego / wszystkich |
 | `r` | restart z buildem |
 | `b` | sam build serwisu albo `mvn install` biblioteki |
+| `t` | same testy serwisu (`mvn test`); wynik w logu i w kolumnie stanu |
 | `a` | start wszystkich serwisów |
 | `c` | kopiuj cały log wybranej pozycji do schowka |
 | `l` | wyczyść log |

@@ -143,6 +143,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     func stop(_ key: String) { engine.send(.stop(key: key)) }
     func restart(_ key: String) { engine.send(.restart(key: key, build: true)) }
     func build(_ key: String) { engine.send(.build(key: key)) }
+    func test(_ key: String) { engine.send(.test(key: key)) }
     func configure(_ key: String, _ settings: ServiceSettings) { engine.send(.configure(key: key, settings: settings)) }
     func startAll() { engine.send(.startAll(build: true)) }
     func stopAll() { engine.send(.stopAll) }

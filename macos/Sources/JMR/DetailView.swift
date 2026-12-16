@@ -70,6 +70,8 @@ struct HeaderView: View {
                     Button { session.start(entry.key, build: false) } label: { Label("Bez buildu", systemImage: "forward.fill") }
                         .help("Uruchom jar z target/, jeśli już jest")
                     Button { session.build(entry.key) } label: { Label("Build", systemImage: "hammer") }
+                    Button { session.test(entry.key) } label: { Label("Testy", systemImage: "testtube.2") }
+                        .help("Uruchom same testy (mvn test), bez startowania serwisu (⌘U)")
                 }
             } else if entry.kind == .library {
                 Button { session.build(entry.key) } label: { Label("mvn install", systemImage: "hammer") }
@@ -99,6 +101,12 @@ struct HeaderView: View {
                 GridRow {
                     label("Uruchamianie")
                     RunSummary(effective: eff)
+                }
+            }
+            if entry.kind == .service, entry.tests != nil || entry.runState == .testing {
+                GridRow {
+                    label("Testy")
+                    TestResultView(entry: entry)
                 }
             }
             if entry.kind != .system {
@@ -185,6 +193,23 @@ struct StateBadge: View {
             .padding(.vertical, 2)
             .background(Capsule().fill(entry.statusColor.opacity(0.18)))
             .foregroundStyle(entry.statusColor)
+    }
+}
+
+struct TestResultView: View {
+    let entry: Entry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if entry.runState == .testing {
+                ProgressView().controlSize(.small)
+                Text("trwają…").foregroundStyle(.secondary)
+            } else if let t = entry.tests {
+                Image(systemName: t.succeeded ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    .foregroundStyle(t.succeeded ? Color.green : Color.red)
+                Text(t.text).fontWeight(.medium)
+            }
+        }
     }
 }
 

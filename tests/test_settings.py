@@ -92,5 +92,5 @@ def test_configure_command(tmp_path):
     assert e["settings"]["xmx"] == "2048M"
     assert e["availableProfiles"] == ["local"]
     assert e["effective"] == {"profiles": "local", "tomlProfiles": None, "jvmArgs": ["-Xms512M", "-Xmx2048M"],
-                              "args": [], "buildArgs": [], "skipTests": False}
+                              "args": [], "buildArgs": [], "skipTests": False, "testArgs": []}
     assert Context.create(tmp_path, log_to_files=False).settings.get("orders").profiles == "local"
