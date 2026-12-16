@@ -9,16 +9,18 @@ from typing import Any, Callable, TextIO
 
 from . import __version__
 from .external import ExternalWatch
+from .groups import GroupView
 from .proc import LogBuffer
 from .runner import BUILDING, FAILED, STOPPED, Context, ServiceRunner
-from .settings import RunSettings, SettingsError, skips_tests
+from .settings import RunSettings, SettingsError, SettingsStore, skips_tests
 from .toolchain import pick_java
 from .vcs import FETCH, PULL, Repo, RepoSet, summarize
 from .workspace import available_profiles
 
 PROTOCOL = 1
 COMMANDS = {"configure", "start", "stop", "restart", "build", "test", "clear", "start_all", "stop_all", "ping", "quit",
-            "git_fetch", "git_pull", "git_status", "kill_external"}
+            "git_fetch", "git_pull", "git_status", "kill_external",
+            "group_save", "group_delete", "group_start", "group_stop", "group_restart", "group_membership"}
 
 
 class LibState:
@@ -39,6 +41,9 @@ class Server:
         self.libs: dict[str, LibState] = {p.name: LibState() for p in ctx.workspace.libraries}
         self.shown: dict[str, tuple[int, int]] = {}
         self.last_entries: list[dict] | None = None
+        self.last_groups: list[dict] | None = None
+        if ctx.settings is None:
+            ctx.settings = SettingsStore(ctx.root, persist=False)
         self.stopping = threading.Event()
         self.planned: dict[int, tuple[str | None, str | None]] = {}
         self.profile_cache: dict[str, list[str]] = {}
@@ -97,6 +102,7 @@ class Server:
                 "settings": r.settings.to_json(),
                 "tests": r.tests.to_json() if r.tests and r.tests.seen else None,
                 "external": r.external.to_json() if r.external else None,
+                "groups": self.ctx.settings.groups_of(r.name),
                 "effective": {
                     "profiles": r.profiles,
                     "tomlProfiles": r.cfg.profiles,
@@ -147,6 +153,62 @@ class Server:
             "logFile": str(self.ctx.system_log.file) if self.ctx.system_log.file else None,
             "coord": None,
         }
+
+    def group(self, name: object) -> GroupView | None:
+        if not isinstance(name, str) or name not in self.ctx.settings.groups:
+            self.notice(f"Nie ma grupy {name!r}", "error")
+            return None
+        return GroupView.resolve(name, self.ctx.settings.groups[name], self.runners)
+
+    def groups(self) -> list[dict[str, Any]]:
+        return [GroupView.resolve(n, m, self.runners).to_json() for n, m in list(self.ctx.settings.groups.items())]
+
+    def group_cmd(self, cmd: str, msg: dict[str, Any]) -> None:
+        store = self.ctx.settings
+        if cmd == "group_save":
+            old = msg.get("oldName")
+            name = store.save_group(msg.get("name"), msg.get("services"), old)
+            g = GroupView.resolve(name, store.groups[name], self.runners)
+            renamed = f" (było: {old})" if old and old != name else ""
+            self.ctx.system_log.write(f"[grupy] {name}{renamed}: {', '.join(g.members) or 'pusta'}")
+            hint = f" Brak w katalogu: {', '.join(g.missing)}" if g.missing else ""
+            self.notice(f"Zapisano grupę {name} ({len(g.members)} serwisów).{hint}", "warning" if g.missing else "info")
+        elif cmd == "group_delete":
+            name = msg.get("name")
+            if store.delete_group(name):
+                self.ctx.system_log.write(f"[grupy] usunięto {name}")
+                self.notice(f"Usunięto grupę {name}")
+            else:
+                self.notice(f"Nie ma grupy {name!r}", "error")
+        elif cmd == "group_membership":
+            r = self._runner(msg.get("key"))
+            groups = msg.get("groups")
+            if r is None or not isinstance(groups, list):
+                raise SettingsError("group_membership: oczekiwano key serwisu i listy grup")
+            store.set_membership(r.name, groups)
+            self.notice(f"{r.name}: " + (f"w grupach {', '.join(store.groups_of(r.name))}" if groups else "bez grup"))
+        else:
+            g = self.group(msg.get("name"))
+            if g is None:
+                return
+            if not g.runners:
+                self.notice(f"Grupa {g.name} nie ma serwisów z tego katalogu", "warning")
+                return
+            build = bool(msg.get("build", True))
+            if cmd == "group_start":
+                if msg.get("exclusive"):
+                    started, stopped = g.start_exclusive(self.runners, build)
+                else:
+                    started, stopped = g.start(build), []
+                self.ctx.system_log.write(f"[grupy] start {g.name}: {', '.join(started) or 'wszystko już działa'}"
+                                          + (f"; zatrzymuję spoza grupy: {', '.join(stopped)}" if stopped else ""))
+                self.notice(f"Grupa {g.name}: startuje {len(started)}" + (f", zatrzymuję {len(stopped)} spoza grupy" if stopped else "")
+                            if started or stopped else f"Grupa {g.name} już działa")
+            elif cmd == "group_stop":
+                stopped = g.stop()
+                self.ctx.system_log.write(f"[grupy] stop {g.name}: {', '.join(stopped) or 'nic nie działało'}")
+            elif cmd == "group_restart":
+                self.ctx.system_log.write(f"[grupy] restart {g.name}: {', '.join(g.restart(build))}")
 
     def git_info(self, project: str) -> dict[str, Any] | None:
         repo = self.git.for_project(project)
@@ -260,6 +322,7 @@ class Server:
             ],
             "errors": list(self.ctx.workspace.errors) + list(self.ctx.config.warnings),
             "entries": [self.entry(k) for k in self.keys()],
+            "groups": self.groups(),
         }
 
     def flush(self) -> None:
@@ -267,6 +330,10 @@ class Server:
         if entries != self.last_entries:
             self.last_entries = entries
             self.emit({"type": "entries", "entries": entries})
+        groups = self.groups()
+        if groups != self.last_groups:
+            self.last_groups = groups
+            self.emit({"type": "groups", "groups": groups})
         for key in self.keys():
             buf = self.buffer(key)
             seen = self.shown.get(key, (0, -1))
@@ -362,6 +429,11 @@ class Server:
         elif cmd == "stop_all":
             for x in self.runners.values():
                 x.stop()
+        elif cmd.startswith("group_"):
+            try:
+                self.group_cmd(cmd, msg)
+            except SettingsError as e:
+                self.notice(str(e), "error")
         elif cmd == "kill_external":
             if r is None:
                 self.notice(f"Ubić można tylko proces serwisu ({key})", "error")
@@ -416,6 +488,7 @@ class Server:
         hello = self.hello()
         self.emit(hello)
         self.last_entries = hello["entries"]
+        self.last_groups = hello["groups"]
         self.flush()
         self.git_refresh()
         self.external.start()

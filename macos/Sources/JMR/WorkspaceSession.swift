@@ -29,6 +29,14 @@ struct Notice: Identifiable, Equatable {
     let text: String
 }
 
+/// Opens the group editor sheet: oldName == nil creates a new group.
+struct GroupDraft: Identifiable {
+    let id = UUID()
+    var oldName: String?
+    var name: String
+    var members: [String]
+}
+
 enum EngineStatus: Equatable {
     case starting
     case ready
@@ -42,6 +50,8 @@ final class WorkspaceSession: ObservableObject, Identifiable {
 
     @Published private(set) var hello: Hello?
     @Published private(set) var entries: [Entry] = []
+    @Published private(set) var groups: [ServiceGroup] = []
+    @Published var groupDraft: GroupDraft?
     @Published private(set) var status: EngineStatus = .starting
     @Published private(set) var logRevision = 0
     @Published var notice: Notice?
@@ -60,6 +70,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     var services: [Entry] { entries.filter { $0.kind == .service } }
     var libraries: [Entry] { entries.filter { $0.kind == .library } }
     var selectedEntry: Entry? { entries.first { $0.key == selection } }
+    var selectedGroup: ServiceGroup? { groups.first { $0.key == selection } }
     var isEngineRunning: Bool { engine.isRunning }
     var runningCount: Int { services.filter { $0.runState == .running }.count }
 
@@ -94,6 +105,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
         case let .hello(h):
             hello = h
             entries = h.entries
+            groups = h.groups ?? []
             status = .ready
             if h.protocol != supportedProtocol {
                 show(Notice(level: .warning, text: "Wersja protokołu silnika (\(h.protocol)) różni się od aplikacji (\(supportedProtocol)). Zaktualizuj repozytorium JMR."))
@@ -101,6 +113,11 @@ final class WorkspaceSession: ObservableObject, Identifiable {
             if selection == nil { selection = services.first?.key ?? "jmr" }
         case let .entries(list):
             entries = list
+        case let .groups(list):
+            let deleted = groups.contains { $0.key == selection } && !list.contains { $0.key == selection }
+            groups = list
+            AppModel.shared.objectWillChange.send()
+            if deleted { selection = services.first?.key ?? "jmr" }
         case let .log(key, lines, reset):
             if reset { log(key).reset(lines) } else { log(key).append(lines) }
             if key == selection { logRevision += 1 }
@@ -150,6 +167,32 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     func configure(_ key: String, _ settings: ServiceSettings) { engine.send(.configure(key: key, settings: settings)) }
     func startAll() { engine.send(.startAll(build: true)) }
     func stopAll() { engine.send(.stopAll) }
+    func startGroup(_ g: ServiceGroup, build: Bool = true, exclusive: Bool = false) {
+        engine.send(.groupStart(name: g.name, build: build, exclusive: exclusive))
+    }
+    func stopGroup(_ g: ServiceGroup) { engine.send(.groupStop(name: g.name)) }
+    func restartGroup(_ g: ServiceGroup) { engine.send(.groupRestart(name: g.name)) }
+    func toggleGroup(_ g: ServiceGroup) { if g.isActive { stopGroup(g) } else { startGroup(g) } }
+    func deleteGroup(_ g: ServiceGroup) { engine.send(.groupDelete(name: g.name)) }
+    func saveGroup(_ draft: GroupDraft) {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        engine.send(.groupSave(name: name, services: draft.members, oldName: draft.oldName))
+        if draft.oldName == nil || selection == draft.oldName.map(ServiceGroup.key) {
+            selection = ServiceGroup.key(name)
+        }
+    }
+    func newGroup(with members: [String] = []) { groupDraft = GroupDraft(oldName: nil, name: "", members: members) }
+    func editGroup(_ g: ServiceGroup) { groupDraft = GroupDraft(oldName: g.name, name: g.name, members: g.services) }
+    func setMembership(_ entry: Entry, group: String, member: Bool) {
+        var current = entry.groups ?? []
+        if member, !current.contains(group) { current.append(group) }
+        if !member { current.removeAll { $0 == group } }
+        engine.send(.groupMembership(key: entry.key, groups: current))
+    }
+    func members(of g: ServiceGroup) -> [Entry] {
+        g.services.compactMap { name in services.first { $0.name == name } }
+    }
+
     func gitFetch(_ keys: [String]? = nil) { engine.send(.gitFetch(keys: keys, parallel: gitParallel)) }
     func gitPull(_ keys: [String]? = nil) { engine.send(.gitPull(keys: keys, parallel: gitParallel)) }
     func gitRefresh() { engine.send(.gitStatus) }

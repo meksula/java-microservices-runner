@@ -9,7 +9,8 @@ Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja
 - jednym przyciskiem uruchamia **same testy** serwisu (`mvn test`, bez startowania aplikacji) i pokazuje wynik: ile zaliczonych, nieudanych i pominiętych,
 - **gdy brakuje jara biblioteki** (np. `commons` w wersji, której nie ma w `~/.m2`), znajduje ten projekt w katalogu, szuka w gicie wersji z `pom.xml` (tag → aktualny stan → gałęzie → historia commitów), robi z niej tymczasowy `git worktree`, wykonuje `mvn install` i ponawia build serwisu. Twój katalog roboczy biblioteki nie jest ruszany,
 - **widzi serwisy uruchomione poza JMR** (z IntelliJ, z terminala, przez agenta) i pozwala je ubić ikoną czaszki 💀,
-- robi **`git fetch` i `git pull` we wszystkich repozytoriach z katalogu** naraz (równolegle albo po kolei) i pokazuje przy każdym serwisie gałąź oraz ile commitów czeka do pobrania.
+- robi **`git fetch` i `git pull` we wszystkich repozytoriach z katalogu** naraz (równolegle albo po kolei) i pokazuje przy każdym serwisie gałąź oraz ile commitów czeka do pobrania,
+- **grupuje serwisy** w nazwane paczki (np. „e2e zamówień”: `gateway`, `orders`, `billing`) i uruchamia całą grupę jednym przyciskiem. Serwis może być w wielu grupach.
 
 ![widok](docs/screenshot.png)
 
@@ -69,7 +70,8 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Testy** (przycisk „Testy” nad logiem, `⌘U`): uruchamia `mvn test` dla wybranego serwisu, z tym samym dobudowaniem brakujących bibliotek co przy buildzie. Serwis jest wtedy w stanie „testuje”, log Mavena leci po prawej, a po zakończeniu nad logiem pojawia się wiersz „Testy” z podsumowaniem (np. „41/42 zaliczonych, 1 nieudanych”). Testy uruchamiają się zawsze, nawet gdy w ustawieniach jest „Pomijaj testy przy buildzie” albo `-DskipTests` w `jmr.toml`. Działający serwis trzeba najpierw zatrzymać.
 - **Git:** przy serwisie i bibliotece `↓N` oznacza N nowych commitów w gałęzi zdalnej. Nad logiem jest gałąź, stan (`↑` do wypchnięcia, `✎` zmienione pliki) i przyciski Fetch / Pull dla tego repozytorium. Przycisk „Git” na pasku narzędzi robi pull we wszystkich repozytoriach, a jego strzałka otwiera menu z fetch, odświeżeniem stanu i przełącznikiem „Równolegle” (wyłączony = po kolei).
 - **Serwis uruchomiony poza JMR** (np. z IntelliJ) ma różową kropkę, podpis „poza JMR · IntelliJ IDEA · PID 4321”, port, na którym słucha, i przycisk 💀. Czaszka (w wierszu albo „💀 Ubij” nad logiem) po potwierdzeniu ubija ten proces. Szczegóły w sekcji „Serwisy uruchomione poza JMR”.
-- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, ubij proces spoza JMR, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
+- **Grupy** (sekcja „Grupy” nad serwisami, przycisk `+` albo `⇧⌘G`): nazwa i lista serwisów do zaznaczenia. Przycisk ▶/■ w wierszu grupy uruchamia albo zatrzymuje całą grupę, menu „Grupy” na pasku narzędzi robi to samo dla dowolnej grupy. Po wybraniu grupy po prawej widać jej serwisy (podwójne kliknięcie otwiera log serwisu) i przyciski „Uruchom grupę”, „Tylko ta grupa” (zatrzymuje serwisy spoza grupy) i „Edytuj”. Prawy klik na serwisie → „Grupy” dodaje go do grupy albo z niej usuwa. Szczegóły w sekcji „Grupy serwisów”.
+- Prawy klik na serwisie: start, start bez buildu, stop, restart, build, uruchom testy, grupy, ubij proces spoza JMR, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |
 |---|---|
@@ -80,6 +82,8 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 | `⌘B` | build serwisu albo `mvn install` biblioteki |
 | `⌘U` | uruchom same testy wybranego serwisu |
 | `⌃⌘R` / `⇧⌘.` | start / stop wszystkich |
+| `⌥⌘1` … `⌥⌘9` | uruchom / zatrzymaj grupę nr 1…9 (menu „Grupy”) |
+| `⇧⌘G` | nowa grupa |
 | `⇧⌘C` | kopiuj cały log |
 | `⌘K` | wyczyść log |
 | `⇧⌘F` / `⇧⌘P` | git fetch / pull we wszystkich repozytoriach |
@@ -98,6 +102,8 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | Komenda | Co robi |
 |---|---|
 | `jmr [KATALOG]` | interfejs terminalowy |
+| `jmr [KATALOG] --group NAZWA [--only]` | interfejs terminalowy, od razu uruchamia grupę; `--only` zatrzymuje resztę |
+| `jmr groups [KATALOG]` | lista grup serwisów i ich członków |
 | `jmr doctor [KATALOG]` | pokazuje wykryte JDK, Mavena, serwisy (z wersją Javy i portem) i biblioteki |
 | `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; `--run` od razu go uruchamia |
 | `jmr build BIBLIOTEKA [KATALOG]` | `mvn install` biblioteki z jej aktualnego stanu |
@@ -113,14 +119,18 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | Klawisz | Akcja |
 |---|---|
 | ↑ ↓ | wybór serwisu / biblioteki (logi po prawej przełączają się automatycznie) |
-| `s` / Enter | start (z buildem); Enter na działającym serwisie go zatrzymuje |
+| `s` / Enter | start (z buildem); Enter na działającym serwisie go zatrzymuje. Na grupie: start / stop całej grupy |
 | `S` | start bez buildu, jeśli w `target/` jest już jar |
-| `x` / `X` | stop wybranego / wszystkich |
-| `r` | restart z buildem |
+| `x` / `X` | stop wybranego (albo całej grupy) / wszystkich |
+| `r` | restart z buildem (na grupie: restart wszystkich jej serwisów) |
 | `b` | sam build serwisu albo `mvn install` biblioteki |
 | `t` | same testy serwisu (`mvn test`); wynik w logu i w kolumnie stanu |
 | `k` `k` | ubij proces serwisu uruchomiony poza JMR (☠); drugie `k` w ciągu 4 s potwierdza |
 | `a` | start wszystkich serwisów |
+| `g` | na serwisie: do których grup należy (i dodanie do nowej); na grupie: edycja nazwy i serwisów |
+| `n` | nowa grupa (z wybranym serwisem zaznaczonym na start) |
+| `o` | na grupie: uruchom tylko tę grupę, serwisy spoza niej zatrzymaj |
+| `d` `d` | usuń wybraną grupę (serwisy zostają) |
 | `f` / `p` | git fetch / pull we wszystkich repozytoriach (gałąź i stan widać w szczegółach pod listą) |
 | `c` | kopiuj cały log wybranej pozycji do schowka |
 | `l` | wyczyść log |
@@ -162,6 +172,26 @@ JMR wykrywa repozytorium gita każdego projektu (kilka projektów w jednym repo 
 - Domyślnie 4 repozytoria naraz; `git_jobs` w `jmr.toml` zmienia limit (`1` = po kolei), w CLI `-j N` albo `--seq`, w aplikacji przełącznik „Równolegle”.
 - Wyjście gita trafia do logu JMR i do logów serwisów z danego repozytorium. Działający serwis nie jest restartowany sam; po pullu JMR podpowiada, które warto zrestartować.
 - Commit i push zostają poza JMR, żeby narzędzie było proste.
+
+## Grupy serwisów
+
+Grupa to nazwana lista serwisów, którą uruchamiasz jednym ruchem, np. do testów konkretnego przepływu. Jeden serwis może należeć do wielu grup.
+
+- Tworzenie i edycja: w aplikacji macOS sekcja „Grupy” (przycisk `+`) albo prawy klik na serwisie → „Grupy”; w TUI `n` (nowa) i `g` (edycja grupy albo przynależność wybranego serwisu).
+- Start grupy uruchamia z buildem wszystkie jej serwisy, które jeszcze nie działają (te już działające zostają, jak są). Buildy brakujących bibliotek idą po kolei, więc wspólna biblioteka buduje się raz. Stop zatrzymuje tylko serwisy grupy.
+- „Tylko ta grupa” (`o` w TUI, `--only` w CLI) najpierw zatrzymuje wszystkie serwisy spoza grupy, a potem startuje grupę. Przydaje się do przełączania między zestawami.
+- Przy grupie widać, ile jej serwisów działa (np. `2/3`). Serwis, którego nie ma w otwartym katalogu (np. po zmianie nazwy), zostaje w grupie i jest oznaczony „brak”; start go pomija.
+- Grupy zapisują się w `KATALOG/.jmr/settings.json`, obok ustawień serwisów, więc TUI i aplikacja widzą te same grupy:
+
+```json
+{
+  "services": { "orders": { "profiles": "local" } },
+  "groups": [
+    { "name": "e2e zamówień", "services": ["gateway", "orders", "billing"] },
+    { "name": "płatności", "services": ["gateway", "billing"] }
+  ]
+}
+```
 
 ## Serwisy uruchomione poza JMR
 

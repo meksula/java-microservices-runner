@@ -13,11 +13,15 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Log, Static
 
 from .external import ExternalWatch
+from .groups import GroupView
 from .proc import LogBuffer
 from .vcs import FETCH, PULL, RepoSet, summarize
+from .settings import SettingsError
+from .tui_groups import GroupEditor, MembershipEditor
 from .runner import ACTIVE, BUILDING, FAILED, RUNNING, STARTING, STOPPED, STOPPING, TESTING, Context, ServiceRunner
 
 EXTERNAL_STYLE = ("☠", "magenta", "działa poza JMR")
@@ -94,6 +98,10 @@ class JmrApp(App):
         Binding("r", "restart", "Restart"),
         Binding("b", "build", "Build"),
         Binding("t", "test", "Testy"),
+        Binding("o", "start_only", "Tylko ta grupa"),
+        Binding("g", "group", "Grupy"),
+        Binding("n", "new_group", "Nowa grupa", show=False),
+        Binding("d", "delete_group", "Usuń grupę", show=False),
         Binding("k", "kill_external", "Ubij obcy proces"),
         Binding("a", "start_all", "Start wszystkie"),
         Binding("X", "stop_all", "Stop wszystkie"),
@@ -115,16 +123,36 @@ class JmrApp(App):
         self.git = RepoSet(ctx.workspace)
         self.external = ExternalWatch(self.runners)
         self.kill_armed: tuple[str, int, float] | None = None
+        self.delete_armed: tuple[str, float] | None = None
+        self.group_names: list[str] = []
+        self.autostart: tuple[str, bool] | None = None
 
-    def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
-        items: list[ListItem] = [SectionItem(f"SERWISY ({len(self.runners)})")]
+    @property
+    def store(self):
+        return self.ctx.settings
+
+    def group(self, name: str) -> GroupView | None:
+        members = self.store.groups.get(name) if self.store else None
+        return None if members is None else GroupView.resolve(name, members, self.runners)
+
+    def _items(self) -> list[ListItem]:
+        self.group_names = list(self.store.groups) if self.store else []
+        items: list[ListItem] = []
+        if self.group_names:
+            items.append(SectionItem(f"GRUPY ({len(self.group_names)})  g = edytuj, n = nowa"))
+            items += [EntryItem(f"grp:{n}") for n in self.group_names]
+        items.append(SectionItem(f"SERWISY ({len(self.runners)})"))
         items += [EntryItem(f"svc:{n}") for n in self.runners]
         if self.libs:
             items.append(SectionItem(f"BIBLIOTEKI ({len(self.libs)})"))
             items += [EntryItem(f"lib:{n}") for n in self.libs]
         items.append(SectionItem("JMR"))
         items.append(EntryItem("jmr"))
+        return items
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        items = self._items()
         with Horizontal(id="body"):
             with Vertical(id="sidebar"):
                 yield ListView(*items, id="list")
@@ -146,6 +174,13 @@ class JmrApp(App):
             lv.index = first
             self.selected = lv.children[first].key
         lv.focus()
+        if self.autostart:
+            name, exclusive = self.autostart
+            if self.group(name) is None:
+                self.notify(f"Nie ma grupy '{name}'. Dostępne: {', '.join(self.group_names) or 'brak'}", severity="error")
+            else:
+                self._select(f"grp:{name}")
+                self._group_start(name, build=True, exclusive=exclusive)
         threading.Thread(target=self.git.refresh_all, kwargs={"jobs": self.ctx.config.git_jobs}, daemon=True).start()
         self.external.start()
         self.set_interval(0.15, self._tick)
@@ -164,6 +199,36 @@ class JmrApp(App):
                 r.stop()
             else:
                 r.start(build=True)
+        elif isinstance(event.item, EntryItem) and event.item.key.startswith("grp:"):
+            g = self.group(event.item.key[4:])
+            if g and g.active:
+                g.stop()
+            elif g:
+                self._group_start(g.name, build=True)
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if isinstance(self.screen, ModalScreen) and action in {b.action for b in self.BINDINGS}:
+            return False
+        return True
+
+    def _select(self, key: str) -> None:
+        lv = self.query_one("#list", ListView)
+        for i, item in enumerate(lv.children):
+            if isinstance(item, EntryItem) and item.key == key:
+                lv.index = i
+                self.selected = key
+                self.shown = (0, -1)
+                return
+
+    async def _rebuild_list(self, select: str | None = None) -> None:
+        lv = self.query_one("#list", ListView)
+        keep = select or self.selected
+        await lv.clear()
+        await lv.extend(self._items())
+        if keep.startswith("grp:") and keep[4:] not in self.group_names:
+            keep = "jmr"
+        self._select(keep)
+        self._tick()
 
     def copy_to_clipboard(self, text: str) -> None:
         super().copy_to_clipboard(text)
@@ -180,6 +245,25 @@ class JmrApp(App):
         return self.ctx.system_log
 
     def _render_entry(self, key: str) -> Text:
+        if key.startswith("grp:"):
+            g = self.group(key[4:])
+            t = Text()
+            if g is None:
+                return t
+            if g.failed:
+                icon, color = "✗", "red"
+            elif g.runners and g.running == len(g.runners):
+                icon, color = "●", "green"
+            elif g.active:
+                icon, color = "◐", "yellow"
+            else:
+                icon, color = "▶", "grey50"
+            t.append(f"{icon} ", style=color)
+            t.append(f"{g.name[:26]:<26}", style="bold")
+            t.append(f" {g.running}/{len(g.runners)}", style="green" if g.running else "grey50")
+            if g.missing:
+                t.append(" ?", style="yellow")
+            return t
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
             foreign = r.external is not None and not r.active
@@ -208,6 +292,24 @@ class JmrApp(App):
     def _details(self) -> Text:
         key = self.selected
         t = Text()
+        if key.startswith("grp:"):
+            g = self.group(key[4:])
+            if g is None:
+                return t
+            t.append(f"Grupa {g.name}: ", style="bold")
+            t.append(g.summary())
+            for r in g.runners:
+                icon, color, label = EXTERNAL_STYLE if r.external and not r.active else STATE_STYLE[r.state]
+                t.append(f"\n {icon} ", style=color)
+                t.append(f"{r.name}  ")
+                t.append(label + (f" :{r.port}" if r.port else ""), style="grey50")
+            for m in g.missing:
+                t.append(f"\n ? {m}  ", style="yellow")
+                t.append("brak w tym katalogu", style="grey50")
+            if not g.members:
+                t.append("\n'g' = dodaj serwisy", style="grey50")
+            t.append("\ns/x/r = start/stop/restart grupy, o = tylko ta grupa, g = edytuj, d d = usuń", style="grey50")
+            return t
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
             _, color, label = EXTERNAL_STYLE if r.external and not r.active else STATE_STYLE[r.state]
@@ -230,6 +332,8 @@ class JmrApp(App):
             ports = ", ".join(map(str, r.ports)) or (f"{r.expected_port} (z konfiguracji)" if r.expected_port else "—")
             t.append(f"\nPort: {ports}")
             t.append(f"\nKatalog: {r.service.dir}", style="grey50")
+            groups = self.store.groups_of(r.name) if self.store else []
+            t.append(f"\nGrupy: {', '.join(groups) if groups else '— (g = dodaj do grupy)'}", style="grey50")
             if r.log.file:
                 t.append(f"\nLog: {r.log.file}", style="grey50")
             self._git_details(t, r.service.project.name)
@@ -306,6 +410,8 @@ class JmrApp(App):
         self.query_one("#details", Static).update(self._details())
         buf = self._buffer(self.selected)
         title = self.selected.split(":", 1)[-1] if ":" in self.selected else "JMR"
+        if self.selected.startswith("grp:"):
+            title = f"grupa {title} · log JMR"
         file = f"   {buf.file}" if buf.file else ""
         self.query_one("#logtitle", Static).update(Text.assemble((f" {title} ", "bold reverse"), (file, "grey50")))
         log = self.query_one("#log", Log)
@@ -321,25 +427,133 @@ class JmrApp(App):
             return self.runners[self.selected[4:]]
         return None
 
+    def _current_group(self) -> GroupView | None:
+        return self.group(self.selected[4:]) if self.selected.startswith("grp:") else None
+
+    def _group_start(self, name: str, build: bool, exclusive: bool = False) -> None:
+        g = self.group(name)
+        if g is None:
+            return
+        if not g.runners:
+            self.notify(f"Grupa {g.name} nie ma serwisów z tego katalogu (g = edytuj)", severity="warning")
+            return
+        started, stopped = g.start_exclusive(self.runners, build) if exclusive else (g.start(build), [])
+        log = f"[grupy] start {g.name}: {', '.join(started) or 'wszystko już działa'}"
+        if stopped:
+            log += f"; zatrzymuję spoza grupy: {', '.join(stopped)}"
+        self.ctx.system_log.write(log)
+        if started or stopped:
+            self.notify(f"Grupa {g.name}: startuje {len(started)}" + (f", zatrzymuję {len(stopped)} spoza grupy" if stopped else ""))
+        else:
+            self.notify(f"Grupa {g.name} już działa", severity="warning")
+
     def action_start(self) -> None:
+        if self.selected.startswith("grp:"):
+            self._group_start(self.selected[4:], build=True)
+            return
         r = self._current_runner()
         if r and not r.start(build=True):
             self.notify(f"{r.name} już działa", severity="warning")
 
     def action_start_fast(self) -> None:
+        if self.selected.startswith("grp:"):
+            self._group_start(self.selected[4:], build=False)
+            return
         r = self._current_runner()
         if r and not r.start(build=False):
             self.notify(f"{r.name} już działa", severity="warning")
 
+    def action_start_only(self) -> None:
+        if self.selected.startswith("grp:"):
+            self._group_start(self.selected[4:], build=True, exclusive=True)
+        else:
+            self.notify("'o' działa na grupie: uruchamia ją i zatrzymuje resztę", severity="warning")
+
     def action_stop(self) -> None:
+        g = self._current_group()
+        if g:
+            stopped = g.stop()
+            self.ctx.system_log.write(f"[grupy] stop {g.name}: {', '.join(stopped) or 'nic nie działało'}")
+            return
         r = self._current_runner()
         if r:
             r.stop()
 
     def action_restart(self) -> None:
+        g = self._current_group()
+        if g:
+            self.ctx.system_log.write(f"[grupy] restart {g.name}: {', '.join(g.restart(True))}")
+            return
         r = self._current_runner()
         if r:
             r.restart(build=True)
+
+    def action_group(self) -> None:
+        if self.store is None:
+            return
+        if self.selected.startswith("svc:"):
+            name = self.selected[4:]
+            self.push_screen(MembershipEditor(name, list(self.store.groups), self.store.groups_of(name)),
+                             lambda groups: self._set_membership(name, groups))
+        elif self.selected.startswith("grp:"):
+            g = self.group(self.selected[4:])
+            if g:
+                self.push_screen(GroupEditor(list(self.runners), set(self.store.groups), g.name, g.members),
+                                 lambda res: self._group_edited(res, g.name))
+        else:
+            self.action_new_group()
+
+    def action_new_group(self) -> None:
+        if self.store is None:
+            return
+        preset = [self.selected[4:]] if self.selected.startswith("svc:") else []
+        self.push_screen(GroupEditor(list(self.runners), set(self.store.groups), None, preset),
+                         lambda res: self._group_edited(res, None))
+
+    def action_delete_group(self) -> None:
+        g = self._current_group()
+        if g is None:
+            return
+        now = time.monotonic()
+        armed = self.delete_armed
+        if not (armed and armed[0] == g.name and now - armed[1] < KILL_CONFIRM_SECONDS):
+            self.delete_armed = (g.name, now)
+            self.notify(f"Usunąć grupę {g.name}? Naciśnij 'd' jeszcze raz (serwisy zostają).", severity="warning",
+                        timeout=KILL_CONFIRM_SECONDS)
+            return
+        self.delete_armed = None
+        self._group_edited(("delete", g.name), g.name)
+
+    def _group_edited(self, result, old: str | None) -> None:
+        if not result:
+            return
+        try:
+            if result[0] == "delete":
+                self.store.delete_group(result[1])
+                self.ctx.system_log.write(f"[grupy] usunięto {result[1]}")
+                self.notify(f"Usunięto grupę {result[1]}")
+                self.run_worker(self._rebuild_list())
+                return
+            _, name, members = result
+            name = self.store.save_group(name, members, old)
+        except SettingsError as e:
+            self.notify(str(e), severity="error")
+            return
+        self.ctx.system_log.write(f"[grupy] {name}: {', '.join(members) or 'pusta'}")
+        self.notify(f"Zapisano grupę {name} ({len(members)} serwisów)")
+        self.run_worker(self._rebuild_list(f"grp:{name}"))
+
+    def _set_membership(self, service: str, groups: list[str] | None) -> None:
+        if groups is None:
+            return
+        try:
+            self.store.set_membership(service, groups)
+        except SettingsError as e:
+            self.notify(str(e), severity="error")
+            return
+        self.notify(f"{service}: " + (f"w grupach {', '.join(groups)}" if groups else "bez grup"))
+        if list(self.store.groups) != self.group_names:
+            self.run_worker(self._rebuild_list())
 
     def action_build(self) -> None:
         r = self._current_runner()

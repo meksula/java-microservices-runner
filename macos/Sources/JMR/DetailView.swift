@@ -5,7 +5,9 @@ struct DetailView: View {
     @ObservedObject var session: WorkspaceSession
 
     var body: some View {
-        if let entry = session.selectedEntry {
+        if let group = session.selectedGroup {
+            GroupDetailView(session: session, group: group)
+        } else if let entry = session.selectedEntry {
             VStack(spacing: 0) {
                 HeaderView(session: session, entry: entry)
                 Divider()

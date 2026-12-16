@@ -108,11 +108,38 @@ def skips_tests(build_args: list[str]) -> bool:
     return any(a in _TEST_FLAGS for a in build_args)
 
 
+GROUP_NAME_MAX = 60
+
+
+def group_name(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise SettingsError("Nazwa grupy nie może być pusta")
+    name = " ".join(value.split())
+    if len(name) > GROUP_NAME_MAX:
+        raise SettingsError(f"Nazwa grupy jest za długa (max {GROUP_NAME_MAX} znaków)")
+    return name
+
+
+def group_members(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise SettingsError("services: oczekiwano listy nazw serwisów")
+    out: list[str] = []
+    for x in (v.strip() for v in value):
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
 class SettingsStore:
+    """<dir>/.jmr/settings.json: per-service run settings and named groups of services."""
+
     def __init__(self, root: Path, persist: bool = True) -> None:
         self.path = root / SETTINGS_FILE
         self.persist = persist
         self.services: dict[str, RunSettings] = {}
+        self.groups: dict[str, list[str]] = {}
         self.warnings: list[str] = []
         self.lock = threading.Lock()
         if persist and self.path.is_file():
@@ -123,7 +150,18 @@ class SettingsStore:
                         self.services[name] = RunSettings.from_json(s)
                     except SettingsError as e:
                         self.warnings.append(f"{self.path}: {name}: {e}")
-            except (OSError, ValueError, AttributeError) as e:
+                raw = data.get("groups") or []
+                if isinstance(raw, dict):
+                    raw = [{"name": k, "services": v} for k, v in raw.items()]
+                for g in raw:
+                    try:
+                        name = group_name(g.get("name"))
+                        if name in self.groups:
+                            raise SettingsError("powtórzona nazwa grupy")
+                        self.groups[name] = group_members(g.get("services"))
+                    except (SettingsError, AttributeError) as e:
+                        self.warnings.append(f"{self.path}: grupa {g!r}: {e}")
+            except (OSError, ValueError, AttributeError, TypeError) as e:
                 self.warnings.append(f"Nie mogę wczytać {self.path}: {e}")
 
     def get(self, name: str) -> RunSettings:
@@ -138,9 +176,54 @@ class SettingsStore:
             if self.persist:
                 self._save()
 
+    def groups_of(self, service: str) -> list[str]:
+        return [g for g, members in self.groups.items() if service in members]
+
+    def save_group(self, name: object, services: object, old_name: object = None) -> str:
+        """Creates or updates a group; old_name renames it in place (keeps its position in the list)."""
+        name = group_name(name)
+        members = group_members(services)
+        old = group_name(old_name) if old_name else None
+        with self.lock:
+            if old is not None and old not in self.groups:
+                raise SettingsError(f"Nie ma grupy '{old}'")
+            if name in self.groups and name != (old or name):
+                raise SettingsError(f"Grupa '{name}' już istnieje")
+            if old is not None and old != name:
+                self.groups = {(name if k == old else k): v for k, v in self.groups.items()}
+            self.groups[name] = members
+            if self.persist:
+                self._save()
+        return name
+
+    def delete_group(self, name: object) -> bool:
+        name = group_name(name)
+        with self.lock:
+            if self.groups.pop(name, None) is None:
+                return False
+            if self.persist:
+                self._save()
+        return True
+
+    def set_membership(self, service: str, groups: list[str]) -> None:
+        """Puts the service in exactly the given groups (creating missing ones), keeping member order."""
+        wanted = [group_name(g) for g in groups]
+        with self.lock:
+            for g in wanted:
+                self.groups.setdefault(g, [])
+            for g, members in self.groups.items():
+                if g in wanted and service not in members:
+                    members.append(service)
+                elif g not in wanted and service in members:
+                    members.remove(service)
+            if self.persist:
+                self._save()
+
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"services": {n: s.to_json() for n, s in sorted(self.services.items())}}
+        data: dict = {"services": {n: s.to_json() for n, s in sorted(self.services.items())}}
+        if self.groups:
+            data["groups"] = [{"name": n, "services": list(m)} for n, m in self.groups.items()]
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".settings-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)

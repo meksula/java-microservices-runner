@@ -24,6 +24,8 @@ def cmd_ui(args) -> int:
 
     ctx = _ctx(args.dir)
     app = JmrApp(ctx)
+    if args.group:
+        app.autostart = (args.group, args.only)
     atexit.register(app.shutdown_all)
     try:
         app.run()
@@ -154,6 +156,28 @@ def cmd_git(args) -> int:
     return 1 if level == "error" else 0
 
 
+def cmd_groups(args) -> int:
+    from .config import load_config
+    from .settings import SettingsStore
+    from .workspace import scan
+
+    root = Path(args.dir).expanduser().resolve()
+    if not root.is_dir():
+        print(f"Katalog nie istnieje: {root}", file=sys.stderr)
+        return 2
+    store = SettingsStore(root)
+    for w in store.warnings:
+        print(f"⚠ {w}", file=sys.stderr)
+    if not store.groups:
+        print("Brak grup. Utwórz je w TUI (g / n) albo w aplikacji macOS; zapisują się w .jmr/settings.json.")
+        return 0
+    services = {s.name for s in scan(root, load_config(root)).services}
+    for name, members in store.groups.items():
+        listed = ", ".join(m if m in services else f"{m} (brak)" for m in members) or "pusta"
+        print(f"{name}: {listed}")
+    return 0
+
+
 def cmd_serve(args) -> int:
     from .server import run
 
@@ -175,6 +199,10 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("dir", nargs="?", default=".")
     u = sub.add_parser("ui", help="interfejs terminalowy (domyślnie)")
     u.add_argument("dir", nargs="?", default=".")
+    u.add_argument("-g", "--group", help="od razu uruchom grupę serwisów o tej nazwie")
+    u.add_argument("--only", action="store_true", help="razem z --group: zatrzymaj serwisy spoza grupy")
+    gr = sub.add_parser("groups", help="pokaż grupy serwisów zapisane w .jmr/settings.json")
+    gr.add_argument("dir", nargs="?", default=".")
     e = sub.add_parser("env", help="pokaż wykryte JDK i Mavena (bez skanowania projektów)")
     e.add_argument("dir", nargs="?", default=None)
     e.add_argument("--json", action="store_true")
@@ -189,11 +217,11 @@ def main(argv: list[str] | None = None) -> int:
             g.add_argument("-j", "--jobs", type=int, default=None, help="ile repozytoriów naraz (domyślnie git_jobs z jmr.toml, czyli 4)")
             g.add_argument("--seq", action="store_true", help="po kolei, jedno repozytorium naraz")
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or (argv[0] not in ("doctor", "build", "test", "ui", "serve", "env", "fetch", "pull", "status", "-h", "--help", "--version")):
+    if not argv or (argv[0] not in ("doctor", "build", "test", "ui", "groups", "serve", "env", "fetch", "pull", "status", "-h", "--help", "--version")):
         argv = ["ui", *argv]
     args = p.parse_args(argv)
     try:
-        return {"doctor": cmd_doctor, "build": cmd_build, "test": cmd_test, "ui": cmd_ui, "serve": cmd_serve, "env": cmd_env,
+        return {"doctor": cmd_doctor, "build": cmd_build, "test": cmd_test, "ui": cmd_ui, "groups": cmd_groups, "serve": cmd_serve, "env": cmd_env,
                 "fetch": cmd_git, "pull": cmd_git, "status": cmd_git}[args.cmd](args)
     except Cancelled:
         return 130

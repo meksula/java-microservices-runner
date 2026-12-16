@@ -51,6 +51,17 @@ struct WorkspaceView: View {
                 .help("Zatrzymaj wszystkie serwisy")
                 .disabled(session.status != .ready)
                 Menu {
+                    ForEach(session.groups) { g in
+                        Button("\(g.isActive ? "■" : "▶") \(g.name)  (\(g.progress))") { session.toggleGroup(g) }
+                    }
+                    if !session.groups.isEmpty { Divider() }
+                    Button("Nowa grupa…") { session.newGroup() }
+                } label: {
+                    Label("Grupy", systemImage: "square.grid.2x2")
+                }
+                .help("Uruchom albo zatrzymaj grupę serwisów jednym kliknięciem")
+                .disabled(session.status != .ready)
+                Menu {
                     Button("Fetch wszystkie repozytoria") { session.gitFetch() }
                     Button("Pull wszystkie repozytoria") { session.gitPull() }
                     Divider()
@@ -89,6 +100,9 @@ struct WorkspaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: session.notice)
+        .sheet(item: $session.groupDraft) { draft in
+            GroupEditorView(session: session, draft: draft)
+        }
     }
 
     private var subtitle: String {
@@ -150,6 +164,7 @@ struct SidebarView: View {
                 }
             }
             if !session.services.isEmpty {
+                GroupsSection(session: session)
                 Section("Serwisy (\(session.services.count))") {
                     ForEach(session.services) { e in
                         ServiceRow(session: session, entry: e).tag(e.key)
@@ -293,6 +308,8 @@ struct EntryMenu: View {
                 .disabled(entry.runState.isActive)
             Button("Uruchom testy") { session.test(entry.key) }
                 .disabled(entry.runState.isActive)
+            Divider()
+            ServiceGroupsMenu(session: session, entry: entry)
             if let ext = entry.external {
                 Divider()
                 Button("💀 Ubij proces spoza JMR (PID \(ext.pid))") { session.killExternal(entry) }
