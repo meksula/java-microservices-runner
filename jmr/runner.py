@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config, load_config
+from .external import ExternalProcess, kill_external
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
 from .pom import Coord
 from .settings import RunSettings, SettingsStore, apply_skip_tests
@@ -187,6 +188,7 @@ class ServiceRunner:
         self.java: JavaInstall | None = None
         self.started_at: float | None = None
         self.tests: TestSummary | None = None
+        self.external: ExternalProcess | None = None
         self.holder = ProcessHolder()
         self.thread: threading.Thread | None = None
         self.process = None
@@ -238,10 +240,32 @@ class ServiceRunner:
     def _say(self, msg: str) -> None:
         self.log.write(f"[jmr] {msg}")
 
+    def set_external(self, ext: ExternalProcess | None) -> None:
+        old = self.external
+        self.external = ext
+        if ext and (old is None or old.pid != ext.pid):
+            self._say(f"Działa poza JMR: {ext.describe()}, wykryty po: {ext.reason}")
+            self._say(f"  {ext.command[:400]}")
+        elif old and ext is None:
+            self._say(f"Proces spoza JMR (PID {old.pid}) już nie działa")
+
+    def kill_external(self) -> tuple[bool, str]:
+        ext = self.external
+        if ext is None:
+            return False, f"{self.name} nie działa poza JMR"
+        self._say(f"☠ Ubijam PID {ext.pid} ({ext.source})…")
+        ok, msg = kill_external(ext)
+        self._say(f"{'✓' if ok else '✗'} PID {ext.pid}: {msg}")
+        if ok:
+            self.external = None
+        return ok, msg
+
     def start(self, build: bool = True) -> bool:
         with self.lock:
             if self.active:
                 return False
+            if self.external:
+                self._say(f"⚠ {self.name} działa już poza JMR ({self.external.describe()}), port może być zajęty")
             self.state = BUILDING if build else STARTING
             self.holder.reset()
             self.ports = []

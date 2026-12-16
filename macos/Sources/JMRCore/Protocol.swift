@@ -125,6 +125,28 @@ public struct GitInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// A process of this service that JMR did not start (IntelliJ, a terminal, an agent).
+public struct ExternalProcess: Codable, Equatable, Sendable {
+    public var pid: Int
+    public var source: String
+    public var reason: String
+    public var ports: [Int]
+    public var command: String
+
+    public init(pid: Int, source: String, reason: String, ports: [Int] = [], command: String = "") {
+        self.pid = pid
+        self.source = source
+        self.reason = reason
+        self.ports = ports
+        self.command = command
+    }
+
+    public var summary: String {
+        let p = ports.isEmpty ? "" : " na :" + ports.map(String.init).joined(separator: ", :")
+        return "PID \(pid) (\(source))\(p)"
+    }
+}
+
 public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var key: String
     public var kind: EntryKind
@@ -144,10 +166,13 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var effective: EffectiveSettings?
     public var tests: TestSummary?
     public var git: GitInfo?
+    public var external: ExternalProcess?
 
     public var id: String { key }
     public var runState: RunState { RunState(rawValue: state) ?? .stopped }
     public var port: Int? { ports.first }
+    /// Running, but in a process JMR did not start.
+    public var runsElsewhere: Bool { external != nil && !runState.isActive }
     public var libraryInstalled: Bool { kind == .library && runState == .stopped && message == "ok" }
 
     public init(key: String, kind: EntryKind, name: String, state: String = "stopped", message: String = "",
@@ -235,6 +260,8 @@ public enum EngineCommand: Equatable, Sendable {
     case restart(key: String, build: Bool)
     case build(key: String)
     case test(key: String)
+    /// Kills the foreign process of a service; pid guards against killing a process that replaced it.
+    case killExternal(key: String, pid: Int)
     case clear(key: String)
     case configure(key: String, settings: ServiceSettings)
     case startAll(build: Bool)
@@ -253,6 +280,7 @@ public enum EngineCommand: Equatable, Sendable {
         case let .restart(key, build): return ["cmd": "restart", "key": key, "build": build]
         case let .build(key): return ["cmd": "build", "key": key]
         case let .test(key): return ["cmd": "test", "key": key]
+        case let .killExternal(key, pid): return ["cmd": "kill_external", "key": key, "pid": pid]
         case let .clear(key): return ["cmd": "clear", "key": key]
         case let .configure(key, settings): return ["cmd": "configure", "key": key, "settings": settings.json]
         case let .startAll(build): return ["cmd": "start_all", "build": build]

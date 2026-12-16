@@ -29,6 +29,23 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try EngineEvent.decode(Data("JMR: instaluję".utf8)))
     }
 
+    func testDecodeExternalProcess() throws {
+        let json = """
+        {"type":"entries","entries":[{"key":"svc:orders","kind":"service","name":"orders","state":"stopped","message":"","ports":[],
+         "expectedPort":8081,"external":{"pid":4321,"source":"IntelliJ IDEA","reason":"classpath","ports":[8081],"command":"java Main"}},
+         {"key":"svc:billing","kind":"service","name":"billing","state":"running","message":"","ports":[8082],"external":null}]}
+        """
+        guard case let .entries(e) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(e[0].external?.pid, 4321)
+        XCTAssertTrue(e[0].runsElsewhere)
+        XCTAssertEqual(e[0].external?.summary, "PID 4321 (IntelliJ IDEA) na :8081")
+        XCTAssertNil(e[1].external)
+        XCTAssertFalse(e[1].runsElsewhere)
+        let cmd = try JSONSerialization.jsonObject(with: EngineCommand.killExternal(key: "svc:orders", pid: 4321).encoded()) as? [String: Any]
+        XCTAssertEqual(cmd?["cmd"] as? String, "kill_external")
+        XCTAssertEqual(cmd?["pid"] as? Int, 4321)
+    }
+
     func testUnknownStateFallsBack() {
         XCTAssertEqual(Entry(key: "svc:a", kind: .service, name: "a", state: "weird").runState, .stopped)
     }

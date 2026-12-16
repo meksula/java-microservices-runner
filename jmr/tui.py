@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from rich.text import Text
@@ -14,9 +15,13 @@ from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Log, Static
 
+from .external import ExternalWatch
 from .proc import LogBuffer
 from .vcs import FETCH, PULL, RepoSet, summarize
 from .runner import ACTIVE, BUILDING, FAILED, RUNNING, STARTING, STOPPED, STOPPING, TESTING, Context, ServiceRunner
+
+EXTERNAL_STYLE = ("☠", "magenta", "działa poza JMR")
+KILL_CONFIRM_SECONDS = 4.0
 
 STATE_STYLE = {
     RUNNING: ("●", "green", "działa"),
@@ -89,6 +94,7 @@ class JmrApp(App):
         Binding("r", "restart", "Restart"),
         Binding("b", "build", "Build"),
         Binding("t", "test", "Testy"),
+        Binding("k", "kill_external", "Ubij obcy proces"),
         Binding("a", "start_all", "Start wszystkie"),
         Binding("X", "stop_all", "Stop wszystkie"),
         Binding("f", "git_fetch", "Fetch"),
@@ -107,6 +113,8 @@ class JmrApp(App):
         self.shown = (0, -1)
         self.quitting = False
         self.git = RepoSet(ctx.workspace)
+        self.external = ExternalWatch(self.runners)
+        self.kill_armed: tuple[str, int, float] | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -139,6 +147,7 @@ class JmrApp(App):
             self.selected = lv.children[first].key
         lv.focus()
         threading.Thread(target=self.git.refresh_all, kwargs={"jobs": self.ctx.config.git_jobs}, daemon=True).start()
+        self.external.start()
         self.set_interval(0.15, self._tick)
         self._tick()
 
@@ -173,12 +182,15 @@ class JmrApp(App):
     def _render_entry(self, key: str) -> Text:
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
-            icon, color, _ = STATE_STYLE[r.state]
+            foreign = r.external is not None and not r.active
+            icon, color, _ = EXTERNAL_STYLE if foreign else STATE_STYLE[r.state]
             t = Text()
             t.append(f"{icon} ", style=color)
             t.append(f"{r.name[:28]:<28}", style="bold" if r.state == RUNNING else "")
             if r.port:
                 t.append(f" :{r.port}", style="bold green")
+            elif foreign and r.external.ports:
+                t.append(f" :{r.external.ports[0]}", style="bold magenta")
             elif r.expected_port:
                 t.append(f" :{r.expected_port}", style="grey50")
             return t
@@ -198,11 +210,20 @@ class JmrApp(App):
         t = Text()
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
-            _, color, label = STATE_STYLE[r.state]
+            _, color, label = EXTERNAL_STYLE if r.external and not r.active else STATE_STYLE[r.state]
             t.append("Stan: ")
             t.append(label, style=f"bold {color}")
             if r.message:
                 t.append(f"  ({r.message})", style=color if r.state == FAILED else "")
+            if r.external:
+                ext = r.external
+                t.append("\nPoza JMR: ", style="bold magenta")
+                t.append(ext.describe(), style="magenta")
+                t.append(f"\n  {ext.command[:160]}", style="grey50")
+                armed = (self.kill_armed is not None and self.kill_armed[:2] == (r.name, ext.pid)
+                         and time.monotonic() - self.kill_armed[2] < KILL_CONFIRM_SECONDS)
+                t.append("\n  'k' jeszcze raz = ubij ☠" if armed else "\n  'k' = ubij ten proces ☠",
+                         style="bold red" if armed else "grey50")
             t.append(f"\nJava: {r.java_major()}")
             if r.java:
                 t.append(f"  {r.java.home}", style="grey50")
@@ -351,6 +372,31 @@ class JmrApp(App):
         if r and not r.run_tests():
             self.notify(f"{r.name} jest aktywny, najpierw zatrzymaj", severity="warning")
 
+    def action_kill_external(self) -> None:
+        r = self._current_runner()
+        if r is None:
+            return
+        ext = r.external
+        if ext is None:
+            self.notify(f"{r.name} nie działa poza JMR", severity="warning")
+            return
+        now = time.monotonic()
+        armed = self.kill_armed
+        if not (armed and armed[0] == r.name and armed[1] == ext.pid and now - armed[2] < KILL_CONFIRM_SECONDS):
+            self.kill_armed = (r.name, ext.pid, now)
+            self.notify(f"☠ Ubić {r.name}: {ext.describe()}? Naciśnij 'k' jeszcze raz.", severity="warning",
+                        timeout=KILL_CONFIRM_SECONDS)
+            return
+        self.kill_armed = None
+
+        def go() -> None:
+            ok, text = r.kill_external()
+            self.call_from_thread(self.notify, f"{r.name}: PID {ext.pid} {text}" if ok else f"{r.name}: {text}",
+                                  severity="information" if ok else "error")
+            self.external.poke()
+
+        threading.Thread(target=go, daemon=True).start()
+
     def action_start_all(self) -> None:
         for r in self.runners.values():
             if not r.active:
@@ -390,6 +436,7 @@ class JmrApp(App):
         threading.Thread(target=stop_all, daemon=True).start()
 
     def shutdown_all(self) -> None:
+        self.external.stop()
         for r in self.runners.values():
             if r.active:
                 r.kill_now()

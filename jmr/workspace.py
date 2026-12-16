@@ -147,27 +147,38 @@ def load_modules(root: Path, errors: list[str]) -> list[Module]:
     return mods
 
 
-def has_spring_boot_main(module_dir: Path) -> bool:
+_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.M)
+
+
+def spring_boot_main_class(module_dir: Path) -> str | None:
     src = module_dir / "src" / "main"
     if not src.is_dir():
-        return False
+        return None
     for base in ("java", "kotlin"):
         d = src / base
         if not d.is_dir():
             continue
         for dirpath, _dirs, files in os.walk(d):
-            for f in files:
+            for f in sorted(files):
                 if not f.endswith((".java", ".kt")):
                     continue
                 p = Path(dirpath) / f
                 try:
                     if p.stat().st_size > 300_000:
                         continue
-                    if "@SpringBootApplication" in p.read_text(encoding="utf-8", errors="ignore"):
-                        return True
+                    text = p.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-    return False
+                if "@SpringBootApplication" not in text:
+                    continue
+                m = _PACKAGE.search(text)
+                cls = p.stem + ("Kt" if f.endswith(".kt") and "\nfun main" in text else "")
+                return f"{m.group(1)}.{cls}" if m else cls
+    return None
+
+
+def has_spring_boot_main(module_dir: Path) -> bool:
+    return spring_boot_main_class(module_dir) is not None
 
 
 def is_service_module(m: Module) -> bool:
