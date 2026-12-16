@@ -5,6 +5,7 @@ struct WorkspaceView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var session: WorkspaceSession
     @State private var showEnvironment = false
+    @AppStorage("gitParallel") private var gitParallel = true
 
     var body: some View {
         NavigationSplitView {
@@ -49,6 +50,20 @@ struct WorkspaceView: View {
                 }
                 .help("Zatrzymaj wszystkie serwisy")
                 .disabled(session.status != .ready)
+                Menu {
+                    Button("Fetch wszystkie repozytoria") { session.gitFetch() }
+                    Button("Pull wszystkie repozytoria") { session.gitPull() }
+                    Divider()
+                    Toggle("Równolegle (kilka repozytoriów naraz)", isOn: $gitParallel)
+                    Button("Odśwież stan gita") { session.gitRefresh() }
+                } label: {
+                    Label(session.gitBehind > 0 ? "Git ↓\(session.gitBehind)" : "Git",
+                          systemImage: session.gitBusy ? "arrow.triangle.2.circlepath" : "arrow.down.circle")
+                } primaryAction: {
+                    session.gitPull()
+                }
+                .help("Kliknięcie: git pull --ff-only we wszystkich repozytoriach. Strzałka: fetch, tryb po kolei/równolegle")
+                .disabled(session.status != .ready || !session.hasGit)
                 Button {
                     showEnvironment.toggle()
                 } label: {
@@ -181,6 +196,7 @@ struct ServiceRow: View {
                 }
             }
             Spacer(minLength: 4)
+            GitBadge(git: entry.git)
             if let port = entry.portLabel {
                 Text(port)
                     .font(.system(.body, design: .monospaced))
@@ -214,6 +230,7 @@ struct LibraryRow: View {
                 .frame(width: 16)
             Text(entry.name).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
+            GitBadge(git: entry.git)
             if entry.runState == .building {
                 ProgressView().controlSize(.small)
             }
@@ -246,6 +263,13 @@ struct EntryMenu: View {
             Button("Zainstaluj (mvn install z bieżącego stanu)") { session.build(entry.key) }
                 .disabled(entry.runState.isActive)
         }
+        if let git = entry.git {
+            Divider()
+            Button("Git fetch (\(git.repo))") { session.gitFetch([entry.key]) }
+                .disabled(git.isBusy)
+            Button("Git pull (\(git.repo))") { session.gitPull([entry.key]) }
+                .disabled(git.isBusy)
+        }
         Divider()
         Button("Kopiuj cały log") { session.copyLog(entry.key) }
         Button("Wyczyść log") { session.clearLog(entry.key) }
@@ -254,6 +278,27 @@ struct EntryMenu: View {
         }
         if let f = entry.logFile {
             Button("Pokaż plik logu") { revealInFinder(f) }
+        }
+    }
+}
+
+struct GitBadge: View {
+    let git: GitInfo?
+
+    var body: some View {
+        if let git {
+            if git.isBusy {
+                ProgressView().controlSize(.mini).help(git.stateLabel ?? "")
+            } else if git.failed {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("git: \(git.message)")
+            } else if git.behind > 0 {
+                Text("↓\(git.behind)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.accentColor)
+                    .help("\(git.behind) nowych commitów w \(git.upstream ?? "upstream"), zrób pull")
+            }
         }
     }
 }

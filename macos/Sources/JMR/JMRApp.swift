@@ -89,5 +89,22 @@ struct JMRCommands: Commands {
                 .keyboardShortcut("k")
                 .disabled(entry == nil)
         }
+        CommandMenu("Git") {
+            let hasGit = model.session?.hasGit ?? false
+            Button("Fetch wszystkie repozytoria") { model.session?.gitFetch() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!hasGit)
+            Button("Pull wszystkie repozytoria") { model.session?.gitPull() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(!hasGit)
+            Divider()
+            Button("Fetch repozytorium wybranej pozycji") { model.withSelection { $0.gitFetch([$1.key]) } }
+                .disabled(model.session?.selectedEntry?.git == nil)
+            Button("Pull repozytorium wybranej pozycji") { model.withSelection { $0.gitPull([$1.key]) } }
+                .disabled(model.session?.selectedEntry?.git == nil)
+            Divider()
+            Button("Odśwież stan gita") { model.session?.gitRefresh() }
+                .disabled(!hasGit)
+        }
     }
 }

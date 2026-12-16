@@ -146,6 +146,17 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     func configure(_ key: String, _ settings: ServiceSettings) { engine.send(.configure(key: key, settings: settings)) }
     func startAll() { engine.send(.startAll(build: true)) }
     func stopAll() { engine.send(.stopAll) }
+    func gitFetch(_ keys: [String]? = nil) { engine.send(.gitFetch(keys: keys, parallel: gitParallel)) }
+    func gitPull(_ keys: [String]? = nil) { engine.send(.gitPull(keys: keys, parallel: gitParallel)) }
+    func gitRefresh() { engine.send(.gitStatus) }
+
+    var gitParallel: Bool { UserDefaults.standard.object(forKey: "gitParallel") as? Bool ?? true }
+    var hasGit: Bool { entries.contains { $0.git != nil } }
+    var gitBusy: Bool { entries.contains { $0.git?.isBusy ?? false } }
+    var gitBehind: Int {
+        var seen = Set<String>()
+        return entries.compactMap(\.git).filter { seen.insert($0.repo).inserted }.reduce(0) { $0 + $1.behind }
+    }
 
     func toggle(_ entry: Entry) {
         if entry.runState.isActive { stop(entry.key) } else { start(entry.key, build: true) }

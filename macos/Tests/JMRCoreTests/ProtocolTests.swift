@@ -179,6 +179,20 @@ final class SettingsProtocolTests: XCTestCase {
         XCTAssertNil(list[1].settings)
     }
 
+    func testGitEncodingAndDecoding() throws {
+        let all = try JSONSerialization.jsonObject(with: EngineCommand.gitPull(keys: nil, parallel: true).encoded()) as? [String: Any]
+        XCTAssertEqual(all?["cmd"] as? String, "git_pull")
+        XCTAssertEqual(all?["parallel"] as? Bool, true)
+        XCTAssertNil(all?["keys"])
+        let one = try JSONSerialization.jsonObject(with: EngineCommand.gitFetch(keys: ["svc:a"], parallel: false).encoded()) as? [String: Any]
+        XCTAssertEqual(one?["keys"] as? [String], ["svc:a"])
+        XCTAssertEqual(one?["parallel"] as? Bool, false)
+        let json = #"{"type":"entries","entries":[{"key":"svc:a","kind":"service","name":"a","state":"stopped","message":"","ports":[],"git":{"repo":"a","path":"/w/a","state":"pulling","message":"","branch":"main","head":"abc12345","upstream":"origin/main","ahead":0,"behind":2,"dirty":1,"summary":"main ↓2 ✎1"}}]}"#
+        guard case let .entries(list) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(list[0].git?.behind, 2)
+        XCTAssertTrue(list[0].git?.isBusy ?? false)
+    }
+
     func testConfigureEncoding() throws {
         let s = ServiceSettings(profiles: "local", xms: "512M", xmx: "2048M", jvmArgs: ["-Dx=1"], skipTests: true)
         let data = EngineCommand.configure(key: "svc:a", settings: s).encoded()
