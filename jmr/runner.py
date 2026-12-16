@@ -16,11 +16,11 @@ from .config import Config, load_config
 from .external import ExternalProcess, kill_external
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
 from .pom import Coord
-from .settings import RunSettings, SettingsStore, apply_skip_tests, bind_args
+from .settings import RunSettings, SettingsStore, apply_skip_tests, bind_args, separate_management_port
 from .private import secure_dir, state_dir
 from .proc import Cancelled, LogBuffer, ProcessHolder, kill_tree, popen, run_streaming
 from .toolchain import JavaInstall, MavenInstall, detect_javas, detect_maven, java_env, local_repository, maven_for_project, pick_java
-from .workspace import Project, Service, Workspace, configured_port, scan
+from .workspace import Project, Service, Workspace, config_value, configured_port, scan
 
 _PORT = re.compile(r"(?:Tomcat|Jetty|Netty|Undertow)\S* started on port(?:\(s\))?:?\s*(\d+)")
 _STARTED = re.compile(r"Started \S+ in [\d.,]+ seconds")
@@ -255,7 +255,13 @@ class ServiceRunner:
     def jvm_args(self) -> list[str]:
         s = self.settings
         user = [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *self.run_config_jvm_args(), *s.memory_args(), *s.jvm_args]
-        return [*bind_args(self.local_only, user, self.program_args(), {**os.environ, **self.env()}), *user]
+        env = {**os.environ, **self.env()}
+        prog = self.program_args()
+        mgmt = False
+        if self.local_only:
+            configured = config_value(self.service.dir, "management.server.port", self.profiles)
+            mgmt = separate_management_port(user, prog, env, configured, self.expected_port)
+        return [*bind_args(self.local_only, user, prog, env, mgmt), *user]
 
     def program_args(self) -> list[str]:
         own = self.variant.args(self.service.dir) if self.variant else []

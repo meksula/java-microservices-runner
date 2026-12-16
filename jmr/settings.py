@@ -104,15 +104,35 @@ def split_args(text: str) -> list[str]:
 LOOPBACK = "127.0.0.1"
 
 
-def bind_args(local_only: bool, jvm_args: list[str], program_args: list[str], env: dict[str, str]) -> list[str]:
-    """-Dserver.address=127.0.0.1 (and for the management port), unless the user already chose an address."""
+def _arg_value(args: list[str], key: str) -> str | None:
+    for a in reversed(args):
+        for prefix in (f"-D{key}=", f"--{key}="):
+            if a.startswith(prefix):
+                return a[len(prefix):]
+    return None
+
+
+def separate_management_port(jvm_args: list[str], program_args: list[str], env: dict[str, str],
+                             configured: str | None = None, server_port: int | None = None) -> bool:
+    """True when actuator runs on its own port; only then Spring accepts management.server.address."""
+    args = [*jvm_args, *program_args]
+    value = _arg_value(args, "management.server.port") or env.get("MANAGEMENT_SERVER_PORT") or configured
+    if value is None or value.strip() in ("", "-1"):
+        return False
+    server = _arg_value(args, "server.port") or env.get("SERVER_PORT") or (str(server_port) if server_port else None)
+    return not (server is not None and value.strip() == server.strip())
+
+
+def bind_args(local_only: bool, jvm_args: list[str], program_args: list[str], env: dict[str, str],
+              management_port: bool = False) -> list[str]:
+    """-Dserver.address=127.0.0.1 (plus the actuator port when it is separate), unless the user chose an address."""
     if not local_only:
         return []
     given = " ".join([*jvm_args, *program_args])
     if "server.address=" in given.replace("management.server.address=", "") or env.get("SERVER_ADDRESS"):
         return []
     out = [f"-Dserver.address={LOOPBACK}"]
-    if "management.server.address=" not in given and not env.get("MANAGEMENT_SERVER_ADDRESS"):
+    if management_port and "management.server.address=" not in given and not env.get("MANAGEMENT_SERVER_ADDRESS"):
         out.append(f"-Dmanagement.server.address={LOOPBACK}")
     return out
 

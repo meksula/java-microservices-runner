@@ -95,7 +95,7 @@ def test_runner_applies_run_configuration(tmp_path):
     docker = ServiceRunner(ctx.workspace.service_by_name("orders@Orders (docker)"), ctx)
     assert docker.profiles == "docker"
     assert docker.expected_port == 9200
-    assert docker.jvm_args()[2:] == ["-Dfrom.toml=1", "-Xmx768m", f"-Dconfig.dir={tmp_path}/orders/conf", "-Dapp.mode=fast"]
+    assert docker.jvm_args()[1:] == ["-Dfrom.toml=1", "-Xmx768m", f"-Dconfig.dir={tmp_path}/orders/conf", "-Dapp.mode=fast"]
     assert docker.program_args() == ["--server.port=9200", "--feature.x=true"]
     assert docker.env() == {"DB_URL": "jdbc:postgresql://localhost/orders", "TOML": "1"}
     assert docker.workdir() == tmp_path / "orders"

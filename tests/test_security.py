@@ -8,7 +8,8 @@ import pytest
 from jmr.deps import _git_env, pom_version_at, remote_hosts
 from jmr.private import redact, state_dir, strip_userinfo
 from jmr.proc import LogBuffer
-from jmr.settings import RunSettings, SettingsStore, bind_args
+from jmr.settings import RunSettings, SettingsStore, bind_args, separate_management_port
+from jmr.workspace import config_value
 
 posix_only = pytest.mark.skipif(os.name == "nt", reason="uprawnienia POSIX")
 
@@ -76,13 +77,65 @@ def test_settings_file_private(tmp_path):
 
 
 def test_bind_args():
-    lo = ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1"]
+    lo = ["-Dserver.address=127.0.0.1"]
+    both = [*lo, "-Dmanagement.server.address=127.0.0.1"]
     assert bind_args(True, [], [], {}) == lo
-    assert bind_args(False, [], [], {}) == []
+    assert bind_args(True, [], [], {}, management_port=True) == both
+    assert bind_args(False, [], [], {}, management_port=True) == []
     assert bind_args(True, ["-Dserver.address=0.0.0.0"], [], {}) == []
     assert bind_args(True, [], ["--server.address=10.0.0.5"], {}) == []
     assert bind_args(True, [], [], {"SERVER_ADDRESS": "0.0.0.0"}) == []
-    assert bind_args(True, ["-Dmanagement.server.address=0.0.0.0"], [], {}) == lo[:1]
+    assert bind_args(True, ["-Dmanagement.server.address=0.0.0.0"], [], {}, management_port=True) == lo
+
+
+def test_separate_management_port():
+    assert not separate_management_port([], [], {})
+    assert separate_management_port([], [], {}, configured="9001", server_port=8080)
+    assert not separate_management_port([], [], {}, configured="8080", server_port=8080)
+    assert not separate_management_port([], [], {}, configured="-1")
+    assert separate_management_port(["-Dmanagement.server.port=9001"], [], {})
+    assert separate_management_port([], ["--management.server.port=9001"], {})
+    assert separate_management_port([], [], {"MANAGEMENT_SERVER_PORT": "9001"})
+    assert not separate_management_port(["-Dmanagement.server.port=8081"], ["--server.port=8081"], {})
+
+
+@pytest.mark.parametrize("name, text", [
+    ("application.yml", "server:\n  port: 8080\nmanagement:\n  server:\n    port: 9001\n  endpoints:\n    web:\n      exposure:\n        include: '*'\n"),
+    ("application.yml", "management.server.port: 9001\n"),
+    ("application.properties", "server.port=8080\nmanagement.server.port=9001\n"),
+    ("application-local.yml", "management:\n  server:\n    port: \"9001\"\n"),
+])
+def test_config_value_management_port(tmp_path, name, text):
+    res = tmp_path / "src" / "main" / "resources"
+    res.mkdir(parents=True)
+    (res / name).write_text(text)
+    assert config_value(tmp_path, "management.server.port", "local") == "9001"
+
+
+def test_config_value_ignores_other_sections(tmp_path):
+    res = tmp_path / "src" / "main" / "resources"
+    res.mkdir(parents=True)
+    (res / "application.yml").write_text("server:\n  port: 8080\nmanagement:\n  endpoints:\n    web:\n      base-path: /mgmt\n")
+    assert config_value(tmp_path, "management.server.port") is None
+    assert config_value(tmp_path, "server.port") == "8080"
+
+
+def test_runner_sets_management_address_only_with_own_port(tmp_path):
+    from jmr.runner import Context, ServiceRunner
+    svc = tmp_path / "orders"
+    (svc / "src" / "main" / "resources").mkdir(parents=True)
+    (svc / "pom.xml").write_text(
+        '<project><modelVersion>4.0.0</modelVersion><groupId>pl.acme</groupId><artifactId>orders</artifactId>'
+        '<version>1.0</version><build><plugins><plugin><groupId>org.springframework.boot</groupId>'
+        '<artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>')
+    props = svc / "src" / "main" / "resources" / "application.properties"
+    props.write_text("server.port=8080\n")
+    ctx = Context.create(tmp_path, log_to_files=False)
+    r = ServiceRunner(ctx.workspace.services[0], ctx)
+    assert "-Dmanagement.server.address=127.0.0.1" not in r.jvm_args()
+    assert "-Dserver.address=127.0.0.1" in r.jvm_args()
+    props.write_text("server.port=8080\nmanagement.server.port=9001\n")
+    assert "-Dmanagement.server.address=127.0.0.1" in r.jvm_args()
 
 
 def test_local_only_setting_roundtrip():

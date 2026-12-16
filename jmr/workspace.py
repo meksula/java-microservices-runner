@@ -223,6 +223,62 @@ def configured_port(module_dir: Path, profiles: str | None = None) -> int | None
     return None
 
 
+def _config_files(module_dir: Path, profiles: str | None) -> list[Path]:
+    res = module_dir / "src" / "main" / "resources"
+    names = []
+    for prof in reversed([p.strip() for p in (profiles or "").split(",") if p.strip()]):
+        names += [f"application-{prof}.properties", f"application-{prof}.yml", f"application-{prof}.yaml"]
+    names += ["application.properties", "application.yml", "application.yaml", "bootstrap.yml", "bootstrap.properties"]
+    return [res / n for n in names if (res / n).is_file()]
+
+
+def _yaml_flat(text: str):
+    """(dotted.key, value) pairs of a simple YAML file (nested maps, comments, '---' documents)."""
+    stack: list[tuple[int, str]] = []
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("- "):
+            continue
+        if stripped == "---":
+            stack = []
+            continue
+        m = re.match(r"^([\w.\-\[\]\"']+)\s*:(?:\s+(.*))?$", stripped)
+        if not m:
+            continue
+        indent = len(line) - len(line.lstrip())
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        key = ".".join([k for _, k in stack] + [m.group(1).strip("\"'")])
+        value = (m.group(2) or "").strip().strip("\"'")
+        if value:
+            yield key, value
+        else:
+            stack.append((indent, m.group(1).strip("\"'")))
+
+
+def config_value(module_dir: Path, key: str, profiles: str | None = None) -> str | None:
+    """First value of a Spring property (e.g. management.server.port) in the active profiles, then base files."""
+    norm = key.lower().replace("-", "")
+    for p in _config_files(module_dir, profiles):
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if p.suffix == ".properties":
+            pairs = []
+            for line in text.splitlines():
+                m = re.match(r"^\s*([\w.\-\[\]]+)\s*[=:]\s*(.*?)\s*$", line)
+                if m and not line.lstrip().startswith(("#", "!")):
+                    pairs.append((m.group(1), m.group(2)))
+        else:
+            pairs = list(_yaml_flat(text))
+        for k, v in pairs:
+            if k.lower().replace("-", "") == norm:
+                return v
+    return None
+
+
 def available_profiles(module_dir: Path) -> list[str]:
     res = module_dir / "src" / "main" / "resources"
     found: set[str] = set()

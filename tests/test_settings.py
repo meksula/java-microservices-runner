@@ -62,7 +62,7 @@ def test_runner_uses_settings(tmp_path):
     assert r.build_args() == ["-DskipTests"]
     ctx.settings.set("orders", RunSettings(profiles="dev", xms="512M", xmx="2048M", jvm_args=["-Dx=1"], skip_tests=False))
     assert r.profiles == "dev"
-    lo = ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1"]
+    lo = ["-Dserver.address=127.0.0.1"]
     assert r.jvm_args() == [*lo, "-Xms512M", "-Xmx2048M", "-Dx=1"]
     assert r.build_args() == []
     (tmp_path / "orders" / "src" / "main" / "resources" / "application-dev.yml").write_text("server:\n  port: 9999\n")
@@ -96,7 +96,7 @@ def test_configure_command(tmp_path):
     assert e["availableProfiles"] == ["local"]
     assert e["effective"] == {"profiles": "local", "tomlProfiles": None, "runProfiles": None,
                               "runConfig": None,
-                              "jvmArgs": ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1",
+                              "jvmArgs": ["-Dserver.address=127.0.0.1",
                                           "-Xms512M", "-Xmx2048M"],
                               "args": [], "runConfigJvmArgs": [], "env": [], "workDir": str(tmp_path / "orders"),
                               "buildArgs": [], "skipTests": False, "testArgs": [], "localOnly": True}
