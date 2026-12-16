@@ -12,10 +12,12 @@ from .proc import LogBuffer
 from .runner import BUILDING, FAILED, STOPPED, Context, ServiceRunner
 from .settings import RunSettings, SettingsError, skips_tests
 from .toolchain import pick_java
+from .vcs import FETCH, PULL, Repo, RepoSet, summarize
 from .workspace import available_profiles
 
 PROTOCOL = 1
-COMMANDS = {"configure", "start", "stop", "restart", "build", "clear", "start_all", "stop_all", "ping", "quit"}
+COMMANDS = {"configure", "start", "stop", "restart", "build", "clear", "start_all", "stop_all", "ping", "quit",
+            "git_fetch", "git_pull", "git_status"}
 
 
 class LibState:
@@ -39,6 +41,7 @@ class Server:
         self.stopping = threading.Event()
         self.planned: dict[int, tuple[str | None, str | None]] = {}
         self.profile_cache: dict[str, list[str]] = {}
+        self.git = RepoSet(ctx.workspace)
 
     def planned_java(self, major: int | None) -> tuple[str | None, str | None]:
         major = major or self.ctx.config.default_java
@@ -87,6 +90,7 @@ class Server:
                 "dir": str(r.service.dir),
                 "logFile": str(r.log.file) if r.log.file else None,
                 "coord": str(r.service.module.coord),
+                "git": self.git_info(r.service.project.name),
                 "availableProfiles": self.profiles_for(r),
                 "settings": r.settings.to_json(),
                 "effective": {
@@ -121,6 +125,7 @@ class Server:
                 "dir": str(p.root) if p else None,
                 "logFile": str(buf.file) if buf and buf.file else None,
                 "coord": str(p.root_pom.coord) if p else None,
+                "git": self.git_info(name),
             }
         return {
             "key": key,
@@ -137,6 +142,83 @@ class Server:
             "logFile": str(self.ctx.system_log.file) if self.ctx.system_log.file else None,
             "coord": None,
         }
+
+    def git_info(self, project: str) -> dict[str, Any] | None:
+        repo = self.git.for_project(project)
+        return repo.to_json() if repo else None
+
+    def git_writer(self, repo: Repo) -> Callable[[str], None]:
+        bufs = [self.ctx.system_log]
+        for name in repo.projects:
+            if name in self.libs:
+                bufs.append(self.buffer(f"lib:{name}"))
+        bufs += [r.log for r in self.runners.values() if r.service.project.name in repo.projects]
+
+        def write(line: str) -> None:
+            for b in bufs:
+                b.write(line)
+
+        return write
+
+    def git_targets(self, msg: dict[str, Any]) -> list[Repo] | None:
+        keys = msg.get("keys")
+        if keys is None and msg.get("key"):
+            keys = [msg["key"]]
+        if keys is None:
+            return None
+        out: list[Repo] = []
+        for key in keys:
+            if not isinstance(key, str):
+                continue
+            if key.startswith("svc:") and key[4:] in self.runners:
+                repo = self.git.for_project(self.runners[key[4:]].service.project.name)
+            elif key.startswith("lib:"):
+                repo = self.git.for_project(key[4:])
+            elif key.startswith("repo:"):
+                repo = self.git.get(key[5:])
+            else:
+                repo = None
+            if repo is None:
+                self.notice(f"{key} nie jest w repozytorium gita", "warning")
+            elif repo not in out:
+                out.append(repo)
+        return out
+
+    def git_jobs(self, msg: dict[str, Any]) -> int:
+        if msg.get("parallel") is False:
+            return 1
+        jobs = msg.get("jobs")
+        return jobs if isinstance(jobs, int) and jobs > 0 else self.ctx.config.git_jobs
+
+    def git_op(self, op: str, msg: dict[str, Any]) -> None:
+        targets = self.git_targets(msg)
+        if targets is not None and not targets:
+            return
+        if not self.git.repos:
+            self.notice("Brak repozytoriów gita w tym katalogu", "warning")
+            return
+        jobs = self.git_jobs(msg)
+        n = len(self.git.repos if targets is None else targets)
+        mode = "po kolei" if jobs <= 1 or n <= 1 else f"równolegle, {min(jobs, n)} naraz"
+        self.ctx.system_log.write(f"[git] {op} dla {n} repozytoriów ({mode})")
+
+        def go() -> None:
+            results = self.git.run(op, targets, jobs, self.git_writer)
+            level, text = summarize(op, results)
+            if op == PULL:
+                restart = sorted(r.name for r in self.runners.values()
+                                 if r.active and self.git.for_project(r.service.project.name) in
+                                 [x.repo for x in results if x.changed])
+                if restart:
+                    text += f". Zrestartuj, żeby użyć nowego kodu: {', '.join(restart)}"
+            self.ctx.system_log.write(f"[git] {text}")
+            self.notice(text, level)
+
+        threading.Thread(target=go, daemon=True, name=f"jmr-git-{op}").start()
+
+    def git_refresh(self) -> None:
+        threading.Thread(target=self.git.refresh_all, kwargs={"jobs": self.ctx.config.git_jobs},
+                         daemon=True, name="jmr-git-status").start()
 
     def profiles_for(self, r: ServiceRunner) -> list[str]:
         if r.name not in self.profile_cache:
@@ -254,6 +336,12 @@ class Server:
         elif cmd == "stop_all":
             for x in self.runners.values():
                 x.stop()
+        elif cmd == "git_fetch":
+            self.git_op(FETCH, msg)
+        elif cmd == "git_pull":
+            self.git_op(PULL, msg)
+        elif cmd == "git_status":
+            self.git_refresh()
         elif cmd == "ping":
             self.emit({"type": "pong"})
         elif cmd == "quit":
@@ -298,6 +386,7 @@ class Server:
         self.emit(hello)
         self.last_entries = hello["entries"]
         self.flush()
+        self.git_refresh()
         if on_ready:
             on_ready()
         reader = threading.Thread(target=self.read_commands, args=(inp,), daemon=True, name="jmr-stdin")

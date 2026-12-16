@@ -95,6 +95,49 @@ def cmd_env(args) -> int:
     return 0 if maven and javas else 1
 
 
+def _repos(args):
+    from .config import load_config
+    from .vcs import RepoSet
+    from .workspace import scan
+
+    root = Path(args.dir).expanduser().resolve()
+    if not root.is_dir():
+        print(f"Katalog nie istnieje: {root}", file=sys.stderr)
+        raise SystemExit(2)
+    config = load_config(root)
+    return config, RepoSet(scan(root, config))
+
+
+def cmd_git(args) -> int:
+    import threading
+
+    from .vcs import summarize
+
+    config, repos = _repos(args)
+    if not repos.repos:
+        print("Brak repozytoriów gita w tym katalogu.")
+        return 1
+    if args.cmd == "status":
+        repos.refresh_all(config.git_jobs)
+        width = max(len(r.name) for r in repos.repos)
+        for r in repos.repos:
+            print(f"{r.name:<{width}}  {r.status.summary() if r.status else '?'}")
+        return 0
+    jobs = 1 if args.seq else (args.jobs or config.git_jobs)
+    lock = threading.Lock()
+
+    def writer(_repo):
+        def write(line: str) -> None:
+            with lock:
+                print(line, flush=True)
+        return write
+
+    results = repos.run(args.cmd, None, jobs, writer)
+    level, text = summarize(args.cmd, results)
+    print(f"[git] {text}")
+    return 1 if level == "error" else 0
+
+
 def cmd_serve(args) -> int:
     from .server import run
 
@@ -118,11 +161,20 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--json", action="store_true")
     sv = sub.add_parser("serve", help="tryb bez interfejsu: komendy i zdarzenia JSON na stdin/stdout (dla aplikacji macOS)")
     sv.add_argument("dir", nargs="?", default=".")
+    for name, help_ in (("fetch", "git fetch --all --prune we wszystkich repozytoriach z katalogu"),
+                        ("pull", "git pull --ff-only we wszystkich repozytoriach z katalogu"),
+                        ("status", "gałąź i stan (↓ do pobrania, ↑ do wypchnięcia, ✎ zmiany) każdego repozytorium")):
+        g = sub.add_parser(name, help=help_)
+        g.add_argument("dir", nargs="?", default=".")
+        if name != "status":
+            g.add_argument("-j", "--jobs", type=int, default=None, help="ile repozytoriów naraz (domyślnie git_jobs z jmr.toml, czyli 4)")
+            g.add_argument("--seq", action="store_true", help="po kolei, jedno repozytorium naraz")
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or (argv[0] not in ("doctor", "build", "ui", "serve", "env", "-h", "--help", "--version")):
+    if not argv or (argv[0] not in ("doctor", "build", "ui", "serve", "env", "fetch", "pull", "status", "-h", "--help", "--version")):
         argv = ["ui", *argv]
     args = p.parse_args(argv)
     try:
-        return {"doctor": cmd_doctor, "build": cmd_build, "ui": cmd_ui, "serve": cmd_serve, "env": cmd_env}[args.cmd](args)
+        return {"doctor": cmd_doctor, "build": cmd_build, "ui": cmd_ui, "serve": cmd_serve, "env": cmd_env,
+                "fetch": cmd_git, "pull": cmd_git, "status": cmd_git}[args.cmd](args)
     except Cancelled:
         return 130

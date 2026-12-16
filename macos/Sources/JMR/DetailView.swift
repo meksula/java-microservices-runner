@@ -113,6 +113,12 @@ struct HeaderView: View {
                     }
                 }
             }
+            if let git = entry.git {
+                GridRow {
+                    label("Git")
+                    GitRow(session: session, entry: entry, git: git)
+                }
+            }
             if let coord = entry.coord {
                 GridRow {
                     label("Artefakt")
@@ -207,6 +213,41 @@ struct RunSummary: View {
                     .truncationMode(.tail)
                     .textSelection(.enabled)
             }
+        }
+    }
+}
+
+struct GitRow: View {
+    @ObservedObject var session: WorkspaceSession
+    let entry: Entry
+    let git: GitInfo
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
+            Text(git.summary ?? "…")
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .help(git.upstream.map { "śledzi \($0)" } ?? "brak gałęzi zdalnej")
+            if git.repo != entry.name {
+                Text("repo \(git.repo)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let s = git.stateLabel {
+                ProgressView().controlSize(.mini)
+                Text(s).font(.caption).foregroundStyle(.secondary)
+            } else if !git.message.isEmpty {
+                Text(git.message).font(.caption)
+                    .foregroundStyle(git.failed ? Color.red : Color.secondary)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+            }
+            Button("Fetch") { session.gitFetch([entry.key]) }
+                .controlSize(.small)
+                .disabled(git.isBusy)
+            Button("Pull") { session.gitPull([entry.key]) }
+                .controlSize(.small)
+                .disabled(git.isBusy)
+                .help("git pull --ff-only")
         }
     }
 }
