@@ -98,5 +98,6 @@ def test_configure_command(tmp_path):
                               "runConfig": None,
                               "jvmArgs": ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1",
                                           "-Xms512M", "-Xmx2048M"],
-                              "args": [], "buildArgs": [], "skipTests": False, "testArgs": [], "localOnly": True}
+                              "args": [], "runConfigJvmArgs": [], "env": [], "workDir": str(tmp_path / "orders"),
+                              "buildArgs": [], "skipTests": False, "testArgs": [], "localOnly": True}
     assert Context.create(tmp_path, log_to_files=False).settings.get("orders").profiles == "local"

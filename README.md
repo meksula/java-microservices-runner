@@ -11,7 +11,8 @@ Runner mikroserwisów Spring Boot: w terminalu (TUI) albo jako natywna aplikacja
 - **gdy brakuje jara biblioteki** (np. `commons` w wersji, której nie ma w `~/.m2`), znajduje ten projekt w katalogu, szuka w gicie wersji z `pom.xml` (tag → aktualny stan → gałęzie → historia commitów), robi z niej tymczasowy `git worktree`, wykonuje `mvn install` i ponawia build serwisu. Twój katalog roboczy biblioteki nie jest ruszany,
 - **widzi serwisy uruchomione poza JMR** (z IntelliJ, z terminala, przez agenta) i pozwala je ubić ikoną czaszki 💀,
 - robi **`git fetch` i `git pull` we wszystkich repozytoriach z katalogu** naraz (równolegle albo po kolei) i pokazuje przy każdym serwisie gałąź oraz ile commitów czeka do pobrania,
-- **grupuje serwisy** w nazwane paczki (np. „e2e zamówień”: `gateway`, `orders`, `billing`) i uruchamia całą grupę jednym przyciskiem. Serwis może być w wielu grupach.
+- **grupuje serwisy** w nazwane paczki (np. „e2e zamówień”: `gateway`, `orders`, `billing`) i uruchamia całą grupę jednym przyciskiem. Serwis może być w wielu grupach,
+- **pokazuje każdą konfigurację uruchomieniową IntelliJ z `.run/` osobno**: serwis z kilkoma konfiguracjami rozwija się w bocznym menu w listę, a każdą z nich uruchamiasz, ustawiasz i dodajesz do grup niezależnie.
 
 ![widok](docs/screenshot.png)
 
@@ -64,7 +65,7 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 ### Jak się z niej korzysta
 
 - **Okno startowe:** przycisk „Wybierz katalog z projektami…” (`⌘O`), lista ostatnich katalogów albo przeciągnięcie folderu na okno. Po prawej panel **Środowisko**: wszystkie wykryte JDK (wersja, ścieżka, skąd wykryte), Maven, lokalne repozytorium Mavena i wersja silnika.
-- **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
+- **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Serwis z kilkoma konfiguracjami z `.run/` ma strzałkę: kliknięcie rozwija listę jego konfiguracji, a każda ma własny wiersz z przyciskiem ▶/■, logiem, ustawieniami i grupami (patrz „Kilka konfiguracji jednego serwisu”). Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
 - **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
 - **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
 - **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`) i „Tylko localhost” (`-Dserver.address=127.0.0.1`, domyślnie włączony). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml` oraz w konfiguracjach IntelliJ z katalogu `.run` (patrz niżej). Wersja terminalowa też z nich korzysta.
@@ -107,7 +108,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `jmr [KATALOG] --group NAZWA [--only]` | interfejs terminalowy, od razu uruchamia grupę; `--only` zatrzymuje resztę |
 | `jmr groups [KATALOG]` | lista grup serwisów i ich członków |
 | `jmr doctor [KATALOG]` | pokazuje wykryte JDK, Mavena, serwisy (z wersją Javy i portem) i biblioteki |
-| `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; sam build robi się zawsze; `--run` od razu go uruchamia i pomija build, gdy nic się nie zmieniło (`--force` wymusza) |
+| `jmr build SERWIS [KATALOG]` | build serwisu bez TUI, razem z dobudowaniem brakujących bibliotek; sam build robi się zawsze; `--run` od razu go uruchamia i pomija build, gdy nic się nie zmieniło (`--force` wymusza). Dla serwisu z kilkoma konfiguracjami `--run` potrzebuje nazwy konfiguracji, np. `jmr build "orders@Orders local" --run` |
 | `jmr build BIBLIOTEKA [KATALOG]` | `mvn install` biblioteki z jej aktualnego stanu |
 | `jmr test SERWIS [KATALOG]` | same testy serwisu (`mvn test`) bez TUI; kod wyjścia 1, gdy testy nie przeszły |
 | `jmr env [KATALOG] [--json]` | tylko wykryte JDK, Maven i lokalne repo, bez skanowania projektów |
@@ -121,6 +122,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | Klawisz | Akcja |
 |---|---|
 | ↑ ↓ | wybór serwisu / biblioteki (logi po prawej przełączają się automatycznie) |
+| Enter / → / ← | na serwisie z kilkoma konfiguracjami z `.run/` (▸): rozwiń / zwiń listę konfiguracji |
 | `s` / Enter | start (z buildem, pomijanym gdy kod się nie zmienił); Enter na działającym serwisie go zatrzymuje. Na grupie: start / stop całej grupy |
 | `S` | start bez buildu, jeśli w `target/` jest już jar |
 | `x` / `X` | stop wybranego (albo całej grupy) / wszystkich |
@@ -129,7 +131,7 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 | `b` | sam build serwisu (zawsze) albo `mvn install` biblioteki |
 | `t` | same testy serwisu (`mvn test`); wynik w logu i w kolumnie stanu |
 | `k` `k` | ubij proces serwisu uruchomiony poza JMR (☠); drugie `k` w ciągu 4 s potwierdza |
-| `a` | start wszystkich serwisów |
+| `a` | start wszystkich serwisów (z serwisu z kilkoma konfiguracjami tylko pierwszej, bo zwykle mają ten sam port) |
 | `g` | na serwisie: do których grup należy (i dodanie do nowej); na grupie: edycja nazwy i serwisów |
 | `n` | nowa grupa (z wybranym serwisem zaznaczonym na start) |
 | `o` | na grupie: uruchom tylko tę grupę, serwisy spoza niej zatrzymaj |
@@ -168,6 +170,7 @@ Jeśli projekt ma zapisane konfiguracje uruchomieniowe IntelliJ (`.run/*.run.xml
 - Konfiguracja pasuje do serwisu, gdy jej moduł IntelliJ to `artifactId` (albo nazwa katalogu) serwisu lub gdy jej klasa główna leży w tym module. W projekcie z jednym serwisem wystarczy, że konfiguracja Spring Boot leży w tym projekcie.
 - Pierwszeństwo: ustawienia z aplikacji (`.jmr/settings.json`) > `jmr.toml` > `.run`. Puste pole profili w ustawieniach serwisu oznacza „użyj profili z `.run`”, a podpowiedź pod nim pokazuje, z którego pliku pochodzą.
 - `jmr doctor` wypisuje przy serwisie, z której konfiguracji wziął profile, a log serwisu przy starcie mówi to samo.
+- Tak jest, gdy serwis ma **jedną** pasującą konfigurację. Gdy ma kilka, każda staje się osobną pozycją (niżej).
 
 Przykład `orders/.run/OrdersApplication.run.xml`:
 
@@ -180,6 +183,18 @@ Przykład `orders/.run/OrdersApplication.run.xml`:
   </configuration>
 </component>
 ```
+
+### Kilka konfiguracji jednego serwisu
+
+Gdy do serwisu pasują co najmniej dwie konfiguracje z `.run/` (albo `.idea/runConfigurations/`), JMR pokazuje je osobno, jako rozwijaną listę pod serwisem (w aplikacji strzałka w bocznym menu, w TUI `▸ orders 0/2 konf.` i Enter). Każda konfiguracja to osobna pozycja o nazwie `serwis@Nazwa konfiguracji`, np. `orders@Orders local`:
+
+- **uruchamia się z tym, co zapisano w konfiguracji**: profile, opcje VM (np. `-Xmx768m`, `-Dconfig.dir=$PROJECT_DIR$/conf`), argumenty programu, zmienne środowiskowe, nadpisane właściwości Spring Boot („Override configuration properties”, jako `-Dnazwa=wartość`) i katalog roboczy. Makra `$PROJECT_DIR$`, `$MODULE_DIR$`, `$MODULE_WORKING_DIR$` i `$USER_HOME$` są rozwijane. Port bierze z `--server.port`/`-Dserver.port`/`SERVER_PORT`, a gdy go tam nie ma, z `application-<profil>.yml`,
+- **ma własne ustawienia** (`.jmr/settings.json`, klucz to nazwa konfiguracji), własny log (`.jmr/logs/orders_Orders_local.log`) i **własne członkostwo w grupach**: do grupy „e2e” możesz dodać `orders@Orders local`, a do „docker” `orders@Orders docker`,
+- **build jest wspólny**: konfiguracje jednego modułu budują ten sam `target/`, więc JMR buduje je po kolei (druga czeka i pisze w logu `Czekam, aż skończy się build innej konfiguracji tego modułu…`), a pamięć buildów jest wspólna, więc druga zwykle w ogóle nie buduje. Każda konfiguracja uruchamia własną kopię jara z `.jmr/run/`, żeby przebudowa dla jednej nie podmieniała pliku pod działającą drugą,
+- sekcja `[services.orders]` w `jmr.toml` dotyczy wszystkich konfiguracji serwisu poza profilami i portem (te są z konfiguracji); sekcja `[services."orders@Orders local"]` dotyczy jednej,
+- „Uruchom wszystkie” startuje z takiego serwisu tylko jedną konfigurację (pierwszą, chyba że któraś już działa), a proces spoza JMR przypisywany jest do konfiguracji po profilach w jego linii poleceń.
+
+Konfiguracje są posortowane po nazwie, jak w IntelliJ. Dodanie albo usunięcie pliku w `.run/` widać po ponownym otwarciu katalogu. Grupa zapisana wcześniej z samą nazwą serwisu (np. `orders`) pokaże go jako brakującego, bo teraz trzeba wybrać konfigurację. Całość wyłącza `run_configs = false` w sekcji `[jmr]` w `jmr.toml` (wtedy serwis znów jest jeden, z profilami z pierwszej konfiguracji, która je ma).
 
 ## Git: fetch i pull
 

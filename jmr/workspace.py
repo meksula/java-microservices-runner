@@ -8,8 +8,9 @@ from pathlib import Path
 
 from .config import Config
 from .pom import Coord, Pom
-from .runconfigs import RunConfig, find_for_service
+from .runconfigs import RunConfig, all_for_service, find_for_service
 
+VARIANT_SEP = "@"
 SKIP_DIRS = {"target", "node_modules", "build", "out", "src", ".git", ".idea", ".mvn", ".jmr"}
 
 
@@ -55,6 +56,11 @@ class Service:
     module: Module
     config_port: int | None = None
     run_config: RunConfig | None = None
+    base: str = ""
+    variant: str | None = None
+
+    def __post_init__(self) -> None:
+        self.base = self.base or self.name
 
     @property
     def dir(self) -> Path:
@@ -63,6 +69,11 @@ class Service:
     @property
     def run_profiles(self) -> str | None:
         return self.run_config.profiles if self.run_config else None
+
+    @property
+    def label(self) -> str:
+        """The variant's configuration name, or the service name."""
+        return self.variant or self.name
 
 
 @dataclass
@@ -90,6 +101,9 @@ class Workspace:
 
     def service_by_name(self, name: str) -> Service | None:
         return next((s for s in self.services if s.name == name), None)
+
+    def variants_of(self, base: str) -> list[Service]:
+        return [s for s in self.services if s.base == base and s.variant is not None]
 
 
 def _find_project_dirs(root: Path, depth: int) -> list[Path]:
@@ -299,7 +313,19 @@ def scan(root: Path, config: Config) -> Workspace:
             cfg = config.service(name)
             if cfg.skip:
                 continue
-            run = find_for_service(m.dir, m.pom.artifact_id, p.root, root, len(svc_mods) == 1)
+            only = len(svc_mods) == 1
+            runs = all_for_service(m.dir, m.pom.artifact_id, p.root, root, only) if config.run_variants else []
+            if len(runs) >= 2:
+                for run in runs:
+                    vname = f"{name}{VARIANT_SEP}{run.name}"
+                    vcfg = config.service(vname, base=name)
+                    if vcfg.skip:
+                        continue
+                    profiles = vcfg.profiles or run.profiles
+                    port = vcfg.port or run.port or configured_port(m.dir, profiles)
+                    ws.services.append(Service(vname, p, m, port, run, base=name, variant=run.name))
+                continue
+            run = find_for_service(m.dir, m.pom.artifact_id, p.root, root, only)
             profiles = cfg.profiles or (run.profiles if run else None)
             ws.services.append(Service(name, p, m, cfg.port or configured_port(m.dir, profiles), run))
     return ws

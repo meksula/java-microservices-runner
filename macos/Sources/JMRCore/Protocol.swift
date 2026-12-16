@@ -68,6 +68,11 @@ public struct EffectiveSettings: Codable, Equatable, Sendable {
     /// Profiles from an IntelliJ run configuration (.run/*.run.xml); used when nothing else sets them.
     public var runProfiles: String?
     public var runConfig: String?
+    /// VM options of the run configuration (variants only), already part of jvmArgs.
+    public var runConfigJvmArgs: [String]?
+    /// Names of extra environment variables (values stay in the engine).
+    public var env: [String]?
+    public var workDir: String?
     public var jvmArgs: [String]
     public var args: [String]
     public var buildArgs: [String]
@@ -189,6 +194,10 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var key: String
     public var kind: EntryKind
     public var name: String
+    /// The service a run-configuration variant belongs to (equals name for plain services).
+    public var base: String?
+    /// Name of the IntelliJ run configuration when the service has several (.run/*.run.xml).
+    public var variant: String?
     public var state: String
     public var message: String
     public var ports: [Int]
@@ -209,6 +218,12 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var groups: [String]?
 
     public var id: String { key }
+    public var isVariant: Bool { variant != nil }
+    public var family: String { base ?? name }
+    /// Short name for lists: the configuration's own name for a variant.
+    public var shortName: String { variant ?? name }
+    /// "orders › Local" for a variant, the plain name otherwise.
+    public var displayName: String { variant.map { "\(family) › \($0)" } ?? name }
     public var runState: RunState { RunState(rawValue: state) ?? .stopped }
     public var port: Int? { ports.first }
     /// Running, but in a process JMR did not start.

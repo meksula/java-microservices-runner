@@ -265,6 +265,26 @@ final class SettingsProtocolTests: XCTestCase {
         XCTAssertTrue((empty?["settings"] as? [String: Any])?["localOnly"] is NSNull)
     }
 
+    func testDecodeRunConfigVariant() throws {
+        let json = """
+        [{"key":"svc:orders@Local","kind":"service","name":"orders@Local","base":"orders","variant":"Local",
+          "state":"stopped","message":"","ports":[],"expectedPort":8082,
+          "effective":{"profiles":"local","runConfig":"Local (orders/.run/Local.run.xml)","runConfigJvmArgs":["-Xmx256m"],
+                       "env":["DB_URL"],"workDir":"/w/orders","jvmArgs":["-Xmx256m"],"args":[],"buildArgs":[],"skipTests":true}},
+         {"key":"svc:billing","kind":"service","name":"billing","state":"stopped","message":"","ports":[]}]
+        """
+        let list = try JSONDecoder().decode([Entry].self, from: Data(json.utf8))
+        XCTAssertTrue(list[0].isVariant)
+        XCTAssertEqual(list[0].family, "orders")
+        XCTAssertEqual(list[0].shortName, "Local")
+        XCTAssertEqual(list[0].displayName, "orders › Local")
+        XCTAssertEqual(list[0].effective?.runConfigJvmArgs, ["-Xmx256m"])
+        XCTAssertEqual(list[0].effective?.env, ["DB_URL"])
+        XCTAssertFalse(list[1].isVariant)
+        XCTAssertEqual(list[1].displayName, "billing")
+        XCTAssertEqual(list[1].family, "billing")
+    }
+
     func testGitEncodingAndDecoding() throws {
         let all = try JSONSerialization.jsonObject(with: EngineCommand.gitPull(keys: nil, parallel: true).encoded()) as? [String: Any]
         XCTAssertEqual(all?["cmd"] as? String, "git_pull")
