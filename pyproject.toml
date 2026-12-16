@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jmr"
-version = "0.1.0"
+version = "0.2.0"
 description = "Java Microservices Runner: terminalowy runner mikroserwisów Spring Boot bez IDE"
 readme = "README.md"
 requires-python = ">=3.10"

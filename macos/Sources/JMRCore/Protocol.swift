@@ -1,0 +1,183 @@
+import Foundation
+
+public let supportedProtocol = 1
+
+public enum EntryKind: String, Codable, Sendable {
+    case service, library, system
+}
+
+public enum RunState: String, Sendable {
+    case stopped, building, starting, running, stopping, failed
+
+    public var isActive: Bool {
+        switch self {
+        case .building, .starting, .running, .stopping: return true
+        case .stopped, .failed: return false
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .stopped: return "zatrzymany"
+        case .building: return "buduje"
+        case .starting: return "startuje"
+        case .running: return "działa"
+        case .stopping: return "zatrzymuje"
+        case .failed: return "błąd"
+        }
+    }
+}
+
+public struct Entry: Codable, Identifiable, Equatable, Sendable {
+    public var key: String
+    public var kind: EntryKind
+    public var name: String
+    public var state: String
+    public var message: String
+    public var ports: [Int]
+    public var expectedPort: Int?
+    public var java: Int?
+    public var javaHome: String?
+    public var javaWarning: String?
+    public var dir: String?
+    public var logFile: String?
+    public var coord: String?
+
+    public var id: String { key }
+    public var runState: RunState { RunState(rawValue: state) ?? .stopped }
+    public var port: Int? { ports.first }
+    public var libraryInstalled: Bool { kind == .library && runState == .stopped && message == "ok" }
+
+    public init(key: String, kind: EntryKind, name: String, state: String = "stopped", message: String = "",
+                ports: [Int] = [], expectedPort: Int? = nil, java: Int? = nil, javaHome: String? = nil,
+                javaWarning: String? = nil, dir: String? = nil, logFile: String? = nil, coord: String? = nil) {
+        self.key = key
+        self.kind = kind
+        self.name = name
+        self.state = state
+        self.message = message
+        self.ports = ports
+        self.expectedPort = expectedPort
+        self.java = java
+        self.javaHome = javaHome
+        self.javaWarning = javaWarning
+        self.dir = dir
+        self.logFile = logFile
+        self.coord = coord
+    }
+}
+
+public struct JavaInfo: Codable, Equatable, Sendable {
+    public var major: Int
+    public var version: String
+    public var home: String
+    public var source: String
+}
+
+public struct Hello: Codable, Equatable, Sendable {
+    public var `protocol`: Int
+    public var version: String
+    public var root: String
+    public var maven: String?
+    public var localRepo: String
+    public var javas: [JavaInfo]
+    public var errors: [String]
+    public var entries: [Entry]
+}
+
+public enum NoticeLevel: String, Codable, Sendable {
+    case info, warning, error
+}
+
+public enum EngineEvent: Equatable, Sendable {
+    case hello(Hello)
+    case entries([Entry])
+    case log(key: String, lines: [String], reset: Bool)
+    case notice(level: NoticeLevel, text: String)
+    case pong
+    case bye
+    case unknown(String)
+
+    private struct Envelope: Decodable { var type: String }
+    private struct EntriesBody: Decodable { var entries: [Entry] }
+    private struct LogBody: Decodable { var key: String; var lines: [String]; var reset: Bool }
+    private struct NoticeBody: Decodable { var level: String; var text: String }
+
+    public static func decode(_ data: Data) throws -> EngineEvent {
+        let decoder = JSONDecoder()
+        let type = try decoder.decode(Envelope.self, from: data).type
+        switch type {
+        case "hello":
+            return .hello(try decoder.decode(Hello.self, from: data))
+        case "entries":
+            return .entries(try decoder.decode(EntriesBody.self, from: data).entries)
+        case "log":
+            let b = try decoder.decode(LogBody.self, from: data)
+            return .log(key: b.key, lines: b.lines, reset: b.reset)
+        case "notice":
+            let b = try decoder.decode(NoticeBody.self, from: data)
+            return .notice(level: NoticeLevel(rawValue: b.level) ?? .info, text: b.text)
+        case "pong":
+            return .pong
+        case "bye":
+            return .bye
+        default:
+            return .unknown(type)
+        }
+    }
+}
+
+public enum EngineCommand: Equatable, Sendable {
+    case start(key: String, build: Bool)
+    case stop(key: String)
+    case restart(key: String, build: Bool)
+    case build(key: String)
+    case clear(key: String)
+    case startAll(build: Bool)
+    case stopAll
+    case ping
+    case quit
+
+    var json: [String: Any] {
+        switch self {
+        case let .start(key, build): return ["cmd": "start", "key": key, "build": build]
+        case let .stop(key): return ["cmd": "stop", "key": key]
+        case let .restart(key, build): return ["cmd": "restart", "key": key, "build": build]
+        case let .build(key): return ["cmd": "build", "key": key]
+        case let .clear(key): return ["cmd": "clear", "key": key]
+        case let .startAll(build): return ["cmd": "start_all", "build": build]
+        case .stopAll: return ["cmd": "stop_all"]
+        case .ping: return ["cmd": "ping"]
+        case .quit: return ["cmd": "quit"]
+        }
+    }
+
+    public func encoded() -> Data {
+        var data = (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
+        data.append(0x0A)
+        return data
+    }
+}
+
+public struct LineSplitter: Sendable {
+    private var pending = Data()
+
+    public init() {}
+
+    public mutating func feed(_ chunk: Data) -> [Data] {
+        pending.append(chunk)
+        var lines: [Data] = []
+        while let nl = pending.firstIndex(of: 0x0A) {
+            var line = pending[pending.startIndex..<nl]
+            if line.last == 0x0D { line = line.dropLast() }
+            if !line.isEmpty { lines.append(Data(line)) }
+            pending = Data(pending[pending.index(after: nl)...])
+        }
+        return lines
+    }
+
+    public mutating func finish() -> Data? {
+        defer { pending = Data() }
+        return pending.isEmpty ? nil : pending
+    }
+}

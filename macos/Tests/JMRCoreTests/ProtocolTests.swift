@@ -1,0 +1,162 @@
+import XCTest
+@testable import JMRCore
+
+final class ProtocolTests: XCTestCase {
+    func testDecodeHello() throws {
+        let json = """
+        {"type":"hello","protocol":1,"version":"0.1.0","root":"/w","maven":"Maven 3.9.9 (mvn)","localRepo":"/r",
+         "javas":[{"major":21,"version":"21.0.5","home":"/jdk21","source":"SDKMAN"}],"errors":[],
+         "entries":[{"key":"svc:orders","kind":"service","name":"orders","state":"running","message":"","ports":[8081],
+                     "expectedPort":8081,"java":21,"javaHome":"/jdk21","dir":"/w/orders","logFile":null,"coord":"pl.x:orders:1.0"},
+                    {"key":"jmr","kind":"system","name":"JMR","state":"stopped","message":"","ports":[],"expectedPort":null,
+                     "java":null,"javaHome":null,"dir":"/w","logFile":null,"coord":null}]}
+        """
+        guard case let .hello(h) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(h.javas.first?.major, 21)
+        XCTAssertEqual(h.entries.count, 2)
+        XCTAssertEqual(h.entries[0].runState, .running)
+        XCTAssertEqual(h.entries[0].port, 8081)
+        XCTAssertEqual(h.entries[1].kind, .system)
+    }
+
+    func testDecodeOthers() throws {
+        XCTAssertEqual(try EngineEvent.decode(Data(#"{"type":"log","key":"jmr","lines":["a","b"],"reset":true}"#.utf8)),
+                       .log(key: "jmr", lines: ["a", "b"], reset: true))
+        XCTAssertEqual(try EngineEvent.decode(Data(#"{"type":"notice","level":"warning","text":"x"}"#.utf8)),
+                       .notice(level: .warning, text: "x"))
+        XCTAssertEqual(try EngineEvent.decode(Data(#"{"type":"bye"}"#.utf8)), .bye)
+        XCTAssertEqual(try EngineEvent.decode(Data(#"{"type":"future"}"#.utf8)), .unknown("future"))
+        XCTAssertThrowsError(try EngineEvent.decode(Data("JMR: instaluję".utf8)))
+    }
+
+    func testUnknownStateFallsBack() {
+        XCTAssertEqual(Entry(key: "svc:a", kind: .service, name: "a", state: "weird").runState, .stopped)
+    }
+
+    func testCommandEncoding() throws {
+        let data = EngineCommand.start(key: "svc:a", build: false).encoded()
+        XCTAssertEqual(data.last, 0x0A)
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(obj?["cmd"] as? String, "start")
+        XCTAssertEqual(obj?["key"] as? String, "svc:a")
+        XCTAssertEqual(obj?["build"] as? Bool, false)
+        XCTAssertEqual(String(decoding: EngineCommand.stopAll.encoded(), as: UTF8.self), "{\"cmd\":\"stop_all\"}\n")
+    }
+
+    func testLineSplitter() {
+        var s = LineSplitter()
+        XCTAssertEqual(s.feed(Data("ab".utf8)), [])
+        XCTAssertEqual(s.feed(Data("c\r\nd\n\ne".utf8)).map { String(decoding: $0, as: UTF8.self) }, ["abc", "d"])
+        XCTAssertEqual(s.finish().map { String(decoding: $0, as: UTF8.self) }, "e")
+        XCTAssertNil(s.finish())
+    }
+
+    func testShellEnvParse() {
+        let raw = "Last login...\n__JMR_ENV_BEGIN__PATH=/opt/homebrew/bin:/usr/bin\0JAVA_HOME=/jdk\0SECRET=x\0JAVA_HOME_17=/j17\0__JMR_ENV_END__\n"
+        let env = ShellEnvironment.parse(Data(raw.utf8))
+        XCTAssertEqual(env["PATH"], "/opt/homebrew/bin:/usr/bin")
+        XCTAssertEqual(env["JAVA_HOME"], "/jdk")
+        XCTAssertEqual(env["JAVA_HOME_17"], "/j17")
+        XCTAssertNil(env["SECRET"])
+        XCTAssertEqual(ShellEnvironment.parse(Data("garbage".utf8)), [:])
+    }
+
+    func testMergedPath() {
+        let env = ShellEnvironment.merged(base: ["PATH": "/usr/bin:/bin", "HOME": "/h"], shell: ["JAVA_HOME": "/jdk"], home: "/h")
+        let path = env["PATH"]!.split(separator: ":").map(String.init)
+        XCTAssertEqual(path.first, "/usr/bin")
+        XCTAssertTrue(path.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(path.contains("/h/.sdkman/candidates/maven/current/bin"))
+        XCTAssertEqual(path.filter { $0 == "/usr/bin" }.count, 1)
+        XCTAssertEqual(env["JAVA_HOME"], "/jdk")
+        XCTAssertEqual(env["PYTHONUNBUFFERED"], "1")
+    }
+
+    func testLocatorOrder() {
+        let c = EngineLocator.candidates(override: "~/x/jmr.sh", environment: ["JMR_ENGINE": "/e/jmr.sh", "PATH": "/a:/b"],
+                                         infoPlist: "/p/jmr.sh", home: "/h")
+        XCTAssertEqual(c.map(\.source).prefix(3), ["ustawienia", "JMR_ENGINE", "Info.plist"])
+        XCTAssertFalse(c[0].path.hasPrefix("~"))
+        XCTAssertTrue(c.contains { $0.path == "/a/jmr" })
+        XCTAssertTrue(EngineLocator.repoFromSource("/r/macos/Sources/JMRCore/EngineLocator.swift").hasSuffix("/r/jmr.sh"))
+    }
+
+    func testEngineProcessEndToEnd() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("jmr-fake-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("fake.sh")
+        try """
+        #!/bin/sh
+        echo "starting" >&2
+        echo '{"type":"hello","protocol":1,"version":"t","root":"'"$2"'","maven":null,"localRepo":"/r","javas":[],"errors":[],"entries":[]}'
+        read line
+        echo "{\\"type\\":\\"notice\\",\\"level\\":\\"info\\",\\"text\\":$(printf '%s' "$line" | sed 's/"/\\\\"/g; s/^/"/; s/$/"/')}"
+        read line
+        echo '{"type":"bye"}'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        let engine = EngineProcess(engine: script.path, directory: dir.path, environment: ProcessInfo.processInfo.environment)
+        var events: [EngineEvent] = []
+        var errs: [String] = []
+        let done = expectation(description: "exit")
+        engine.onEvent = { events.append($0) }
+        engine.onStderr = { errs.append($0) }
+        engine.onExit = { code in XCTAssertEqual(code, 0); done.fulfill() }
+        try engine.start()
+        engine.send(.ping)
+        engine.shutdown(timeout: 5)
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(errs, ["starting"])
+        XCTAssertEqual(events.count, 3)
+        guard case let .hello(h) = events[0] else { return XCTFail() }
+        XCTAssertEqual(h.root, dir.path)
+        XCTAssertEqual(events[1], .notice(level: .info, text: #"{"cmd":"ping"}"#))
+        XCTAssertEqual(events[2], .bye)
+    }
+}
+
+final class ToolchainTests: XCTestCase {
+    func testParseSkipsNoise() {
+        let out = """
+        Collecting textual
+        {"javas":[{"major":25,"version":"25.0.1","home":"/j25","source":"SDKMAN"}],"maven":{"command":["mvn"],"version":"3.9.9","source":"PATH","label":"Maven 3.9.9 (mvn)"},"localRepo":"/r","python":"3.13.1","jmr":"0.2.0"}
+
+        """
+        let info = ToolchainInfo.parse(Data(out.utf8))
+        XCTAssertEqual(info?.javas.first?.major, 25)
+        XCTAssertEqual(info?.maven?.version, "3.9.9")
+        XCTAssertNil(ToolchainInfo.parse(Data("nope".utf8)))
+        XCTAssertNil(ToolchainInfo.parse(Data(#"{"javas":[],"maven":null,"localRepo":"/r","python":"3","jmr":"1"}"#.utf8))?.maven)
+    }
+
+    func testProbeAgainstFakeEngine() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("jmr-env-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("fake.sh")
+        try """
+        #!/bin/sh
+        [ "$1" = env ] && [ "$2" = --json ] || exit 3
+        echo noise
+        echo '{"javas":[],"maven":null,"localRepo":"/r","python":"3","jmr":"1"}'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let r = ToolchainProbe.run(engine: script.path, directory: nil, environment: ProcessInfo.processInfo.environment)
+        XCTAssertEqual(try r.get().localRepo, "/r")
+        let bad = ToolchainProbe.run(engine: "/nonexistent/jmr.sh", directory: nil, environment: [:])
+        if case .success = bad { XCTFail() }
+    }
+}
+
+final class ShellEnvFallbackTests: XCTestCase {
+    func testNewlineSeparatedEnv() {
+        let raw = "\n__JMR_ENV_BEGIN__HOME=/h\nPATH=/a:/b\nMAVEN_HOME=/m\n__JMR_ENV_END__\n"
+        let env = ShellEnvironment.parse(Data(raw.utf8))
+        XCTAssertEqual(env, ["PATH": "/a:/b", "MAVEN_HOME": "/m"])
+    }
+
+    func testRealShell() {
+        let env = ShellEnvironment.fromLoginShell(timeout: 5)
+        XCTAssertNotNil(env["PATH"])
+    }
+}
