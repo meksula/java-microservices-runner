@@ -179,6 +179,16 @@ final class SettingsProtocolTests: XCTestCase {
         XCTAssertNil(list[1].settings)
     }
 
+    func testDecodeRunConfigProfiles() throws {
+        let json = """
+        {"profiles":"local","tomlProfiles":null,"runProfiles":"local","runConfig":"Orders (orders/.run/Orders.run.xml)",
+         "jvmArgs":[],"args":[],"buildArgs":[],"skipTests":true}
+        """
+        let e = try JSONDecoder().decode(EffectiveSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(e.runProfiles, "local")
+        XCTAssertEqual(e.runConfig, "Orders (orders/.run/Orders.run.xml)")
+    }
+
     func testConfigureEncoding() throws {
         let s = ServiceSettings(profiles: "local", xms: "512M", xmx: "2048M", jvmArgs: ["-Dx=1"], skipTests: true)
         let data = EngineCommand.configure(key: "svc:a", settings: s).encoded()

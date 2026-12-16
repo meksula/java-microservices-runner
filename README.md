@@ -62,7 +62,7 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
 - **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
 - **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
-- **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml`. Wersja terminalowa też z nich korzysta.
+- **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml` oraz w konfiguracjach IntelliJ z katalogu `.run` (patrz niżej). Wersja terminalowa też z nich korzysta.
 - Prawy klik na serwisie: start, start bez buildu, stop, restart, build, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |
@@ -116,6 +116,27 @@ Zamknięcie aplikacji (`⌘Q`) najpierw zatrzymuje wszystkie uruchomione serwisy
 ## Konfiguracja (opcjonalna)
 
 Plik `jmr.toml` w katalogu z serwisami: profile Springa, argumenty JVM, zmienne środowiskowe, wymuszone JDK, argumenty Mavena. Przykład z opisem: [`jmr.example.toml`](jmr.example.toml).
+
+### Profile z konfiguracji uruchomieniowych IntelliJ (`.run`)
+
+Jeśli projekt ma zapisane konfiguracje uruchomieniowe IntelliJ (`.run/*.run.xml` albo `.idea/runConfigurations/*.xml`), JMR czyta z nich aktywne profile Springa i ustawia je domyślnie, bez klikania. Obsługiwane są konfiguracje typu Spring Boot i Application, a profile brane są z pola „Active profiles”, z `-Dspring.profiles.active=…` w opcjach VM, z `--spring.profiles.active=…` w argumentach programu albo ze zmiennej `SPRING_PROFILES_ACTIVE`.
+
+- JMR szuka w katalogu modułu, w katalogu projektu i w katalogu, który otwierasz w JMR.
+- Konfiguracja pasuje do serwisu, gdy jej moduł IntelliJ to `artifactId` (albo nazwa katalogu) serwisu lub gdy jej klasa główna leży w tym module. W projekcie z jednym serwisem wystarczy, że konfiguracja Spring Boot leży w tym projekcie.
+- Pierwszeństwo: ustawienia z aplikacji (`.jmr/settings.json`) > `jmr.toml` > `.run`. Puste pole profili w ustawieniach serwisu oznacza „użyj profili z `.run`”, a podpowiedź pod nim pokazuje, z którego pliku pochodzą.
+- `jmr doctor` wypisuje przy serwisie, z której konfiguracji wziął profile, a log serwisu przy starcie mówi to samo.
+
+Przykład `orders/.run/OrdersApplication.run.xml`:
+
+```xml
+<component name="ProjectRunConfigurationManager">
+  <configuration name="OrdersApplication" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot">
+    <option name="ACTIVE_PROFILES" value="local,dev" />
+    <module name="orders" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="pl.acme.orders.OrdersApplication" />
+  </configuration>
+</component>
+```
 
 ## Jak JMR szuka wersji biblioteki
 
