@@ -70,3 +70,23 @@ def test_stop_on_unknown_key_is_ignored(tmp_path):
     srv.handle({"cmd": "stop", "key": "svc:missing"})
     srv.handle({"cmd": "clear", "key": "svc:missing"})
     assert not any(e["type"] == "notice" and e["level"] == "error" for e in out.lines)
+
+
+def test_broken_entry_does_not_stop_logs(tmp_path):
+    out = Pipe()
+    srv = Server(workspace(tmp_path), out, tick=0.02)
+    srv.flush()
+    real = srv.entry
+
+    def broken(key):
+        if key == "svc:orders":
+            raise RuntimeError("boom")
+        return real(key)
+
+    srv.entry = broken
+    srv.runners["orders"].log.write("still logging")
+    srv.flush()
+    srv.flush()
+    logs = [e for e in out.lines if e["type"] == "log" and e["key"] == "svc:orders"]
+    assert logs and logs[-1]["lines"] == ["still logging"]
+    assert sum("boom" in line for line in srv.ctx.system_log.text().splitlines()) == 1

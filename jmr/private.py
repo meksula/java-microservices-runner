@@ -9,20 +9,33 @@ DIR_MODE = 0o700
 FILE_MODE = 0o600
 GITIGNORE = "# Lokalny stan JMR (logi, ustawienia). Nie commituj.\n*\n"
 
-_SECRET_KEY = r"[\w.\-]*(?:password|passwd|pwd|secret|token|credential|api[-_.]?key|access[-_.]?key|private[-_.]?key|client[-_.]?secret|authorization)[\w.\-]*"
-_SECRET_ARG = re.compile(r"(?i)((?:-D|--|-)" + _SECRET_KEY + r"[=:])(\"[^\"]*\"|'[^']*'|[^\s,]+)")
-_SECRET_ENV = re.compile(r"(?i)(\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?)[A-Z0-9_]*=)(\"[^\"]*\"|'[^']*'|\S+)")
+_SECRET_WORD = re.compile(r"(?i)password|passwd|pwd|secret|token|credential|api[-_.]?key|access[-_.]?key|private[-_.]?key|client[-_.]?secret|authorization")
+_SECRET_ENV_WORD = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL")
+_VALUE = r"(\"[^\"]*\"|'[^']*'|[^\s,]+)"
+# Whole tokens only (no backtracking inside a name), so masking stays linear on very long lines.
+_ARG = re.compile(r"(?<![\w.\-])([\w.\-]+[=:])" + _VALUE)
+_ENV = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z0-9_]+=)(\"[^\"]*\"|'[^']*'|\S+)")
 _GENERATED = re.compile(r"(Using generated security password:\s*)(\S+)")
-_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)([^/\s:@]+)(?::[^/\s@]*)?@")
+_URL_USERINFO = re.compile(r"(?i)(?<![a-z0-9+.\-])([a-z][a-z0-9+.\-]*://)([^/\s:@]+)(?::[^/\s@]*)?@")
 MASK = "***"
+
+
+def _mask_arg(m: re.Match) -> str:
+    name = m.group(1)
+    hit = _SECRET_WORD.search(name)
+    return name + MASK if hit and "-" in name[:hit.start() + 1] else m.group(0)
+
+
+def _mask_env(m: re.Match) -> str:
+    return m.group(1) + MASK if _SECRET_ENV_WORD.search(m.group(1)) else m.group(0)
 
 
 def redact(text: str) -> str:
     """Masks secret-looking values: -Dx.password=…, --app.token=…, DB_PASSWORD=…, https://user:pass@host."""
     if not text:
         return text
-    text = _SECRET_ARG.sub(lambda m: m.group(1) + MASK, text)
-    text = _SECRET_ENV.sub(lambda m: m.group(1) + MASK, text)
+    text = _ARG.sub(_mask_arg, text)
+    text = _ENV.sub(_mask_env, text)
     text = _GENERATED.sub(lambda m: m.group(1) + MASK, text)
     return _URL_USERINFO.sub(lambda m: m.group(1) + MASK + "@", text)
 

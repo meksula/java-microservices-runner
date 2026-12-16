@@ -47,6 +47,7 @@ class Server:
         self.stopping = threading.Event()
         self.planned: dict[int, tuple[str | None, str | None]] = {}
         self.profile_cache: dict[str, list[str]] = {}
+        self.reported: set[str] = set()
         self.git = RepoSet(ctx.workspace)
         self.external = ExternalWatch(self.runners)
 
@@ -332,12 +333,31 @@ class Server:
             "groups": self.groups(),
         }
 
+    def safe_entry(self, key: str) -> dict[str, Any]:
+        """entry(), but one broken service must not stop events (and logs) for all the others."""
+        try:
+            return self.entry(key)
+        except Exception as e:
+            self._report(f"Nie mogę odświeżyć stanu {key}: {e!r}")
+            old = next((x for x in self.last_entries or [] if x.get("key") == key), None)
+            return old or {"key": key, "kind": "service" if key.startswith("svc:") else "library",
+                           "name": key[4:], "state": FAILED, "message": f"Błąd: {e}", "ports": []}
+
+    def _report(self, text: str) -> None:
+        if text not in self.reported:
+            self.reported.add(text)
+            self.ctx.system_log.write(f"[jmr] ⚠ {text}")
+
     def flush(self) -> None:
-        entries = [self.entry(k) for k in self.keys()]
+        entries = [self.safe_entry(k) for k in self.keys()]
         if entries != self.last_entries:
             self.last_entries = entries
             self.emit({"type": "entries", "entries": entries})
-        groups = self.groups()
+        try:
+            groups = self.groups()
+        except Exception as e:
+            self._report(f"Nie mogę odświeżyć grup: {e!r}")
+            groups = self.last_groups
         if groups != self.last_groups:
             self.last_groups = groups
             self.emit({"type": "groups", "groups": groups})
@@ -504,7 +524,10 @@ class Server:
         reader.start()
         try:
             while not self.stopping.wait(self.tick):
-                self.flush()
+                try:
+                    self.flush()
+                except Exception as e:
+                    self._report(f"Błąd odświeżania: {e!r}")
         except KeyboardInterrupt:
             pass
         self.external.stop()
