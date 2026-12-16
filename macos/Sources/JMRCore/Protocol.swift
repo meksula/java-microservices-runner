@@ -28,6 +28,44 @@ public enum RunState: String, Sendable {
     }
 }
 
+/// Per-service options stored by the engine in <dir>/.jmr/settings.json.
+public struct ServiceSettings: Codable, Equatable, Sendable {
+    public var profiles: String?
+    public var xms: String?
+    public var xmx: String?
+    public var jvmArgs: [String]
+    public var args: [String]
+    public var skipTests: Bool?
+
+    public init(profiles: String? = nil, xms: String? = nil, xmx: String? = nil, jvmArgs: [String] = [], args: [String] = [], skipTests: Bool? = nil) {
+        self.profiles = profiles
+        self.xms = xms
+        self.xmx = xmx
+        self.jvmArgs = jvmArgs
+        self.args = args
+        self.skipTests = skipTests
+    }
+
+    var json: [String: Any] {
+        var d: [String: Any] = ["jvmArgs": jvmArgs, "args": args]
+        d["profiles"] = profiles ?? NSNull()
+        d["xms"] = xms ?? NSNull()
+        d["xmx"] = xmx ?? NSNull()
+        d["skipTests"] = skipTests.map { $0 as Any } ?? NSNull()
+        return d
+    }
+}
+
+/// What the engine will actually use after merging jmr.toml and the app's settings.
+public struct EffectiveSettings: Codable, Equatable, Sendable {
+    public var profiles: String?
+    public var tomlProfiles: String?
+    public var jvmArgs: [String]
+    public var args: [String]
+    public var buildArgs: [String]
+    public var skipTests: Bool
+}
+
 public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var key: String
     public var kind: EntryKind
@@ -42,6 +80,9 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var dir: String?
     public var logFile: String?
     public var coord: String?
+    public var availableProfiles: [String]?
+    public var settings: ServiceSettings?
+    public var effective: EffectiveSettings?
 
     public var id: String { key }
     public var runState: RunState { RunState(rawValue: state) ?? .stopped }
@@ -133,6 +174,7 @@ public enum EngineCommand: Equatable, Sendable {
     case restart(key: String, build: Bool)
     case build(key: String)
     case clear(key: String)
+    case configure(key: String, settings: ServiceSettings)
     case startAll(build: Bool)
     case stopAll
     case ping
@@ -145,6 +187,7 @@ public enum EngineCommand: Equatable, Sendable {
         case let .restart(key, build): return ["cmd": "restart", "key": key, "build": build]
         case let .build(key): return ["cmd": "build", "key": key]
         case let .clear(key): return ["cmd": "clear", "key": key]
+        case let .configure(key, settings): return ["cmd": "configure", "key": key, "settings": settings.json]
         case let .startAll(build): return ["cmd": "start_all", "build": build]
         case .stopAll: return ["cmd": "stop_all"]
         case .ping: return ["cmd": "ping"]

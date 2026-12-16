@@ -192,6 +192,35 @@ def configured_port(module_dir: Path, profiles: str | None = None) -> int | None
     return None
 
 
+def available_profiles(module_dir: Path) -> list[str]:
+    res = module_dir / "src" / "main" / "resources"
+    found: set[str] = set()
+    try:
+        for p in res.iterdir():
+            m = re.match(r"^(?:application|bootstrap)-(.+)\.(?:properties|ya?ml)$", p.name)
+            if m:
+                found.add(m.group(1))
+            elif p.name in ("application.yml", "application.yaml"):
+                found.update(_yaml_profile_docs(p))
+    except OSError:
+        pass
+    return sorted(found)
+
+
+def _yaml_profile_docs(path: Path) -> set[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    out: set[str] = set()
+    for m in re.finditer(r"^\s*(?:[\w.]*\.)?(?:on-profile|profiles)\s*:\s*[\"']?([\w.,\- !&|]+?)[\"']?\s*$", text, re.M):
+        for part in re.split(r"[,&|\s]+", m.group(1)):
+            part = part.strip().lstrip("!")
+            if part and part not in ("active", "include", "group"):
+                out.add(part)
+    return out
+
+
 def _port_value(v: str) -> int | None:
     v = v.strip().strip("'\"")
     m = re.match(r"^\$\{[^:}]+:(\d+)\}$", v)

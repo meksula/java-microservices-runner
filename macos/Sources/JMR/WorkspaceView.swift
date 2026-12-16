@@ -176,6 +176,8 @@ struct ServiceRow: View {
                     Text(entry.message).font(.caption).foregroundStyle(.red).lineLimit(1)
                 } else if entry.runState.isActive, entry.runState != .running {
                     Text(entry.runState.label).font(.caption).foregroundStyle(.secondary)
+                } else if let p = entry.effective?.profiles {
+                    Text(p).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)

@@ -160,3 +160,48 @@ final class ShellEnvFallbackTests: XCTestCase {
         XCTAssertNotNil(env["PATH"])
     }
 }
+
+final class SettingsProtocolTests: XCTestCase {
+    func testDecodeEntryWithSettings() throws {
+        let json = """
+        {"type":"entries","entries":[{"key":"svc:a","kind":"service","name":"a","state":"stopped","message":"","ports":[],
+          "expectedPort":null,"java":21,"javaHome":null,"javaWarning":null,"dir":"/a","logFile":null,"coord":null,
+          "availableProfiles":["dev","local"],
+          "settings":{"profiles":"local","xms":"512M","xmx":null,"jvmArgs":[],"args":[],"skipTests":false},
+          "effective":{"profiles":"local","tomlProfiles":null,"jvmArgs":["-Xms512M"],"args":[],"buildArgs":[],"skipTests":false}},
+         {"key":"lib:c","kind":"library","name":"c","state":"stopped","message":"","ports":[]}]}
+        """
+        guard case let .entries(list) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(list[0].availableProfiles, ["dev", "local"])
+        XCTAssertEqual(list[0].settings?.skipTests, false)
+        XCTAssertNil(list[0].settings?.xmx)
+        XCTAssertEqual(list[0].effective?.jvmArgs, ["-Xms512M"])
+        XCTAssertNil(list[1].settings)
+    }
+
+    func testConfigureEncoding() throws {
+        let s = ServiceSettings(profiles: "local", xms: "512M", xmx: "2048M", jvmArgs: ["-Dx=1"], skipTests: true)
+        let data = EngineCommand.configure(key: "svc:a", settings: s).encoded()
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(obj?["cmd"] as? String, "configure")
+        let settings = obj?["settings"] as? [String: Any]
+        XCTAssertEqual(settings?["xmx"] as? String, "2048M")
+        XCTAssertEqual(settings?["skipTests"] as? Bool, true)
+        XCTAssertEqual(settings?["jvmArgs"] as? [String], ["-Dx=1"])
+        let empty = try JSONSerialization.jsonObject(with: EngineCommand.configure(key: "svc:a", settings: ServiceSettings()).encoded()) as? [String: Any]
+        XCTAssertTrue((empty?["settings"] as? [String: Any])?["skipTests"] is NSNull)
+    }
+}
+
+final class ArgSplitterTests: XCTestCase {
+    func testSplit() {
+        XCTAssertEqual(ArgSplitter.split("  -Da=1   -Db='x y' \"-Dc=q\\\"z\" e\\ f "), ["-Da=1", "-Db=x y", "-Dc=q\"z", "e f"])
+        XCTAssertEqual(ArgSplitter.split(""), [])
+        XCTAssertEqual(ArgSplitter.split("''"), [""])
+    }
+
+    func testRoundTrip() {
+        let args = ["-Da=1", "-Db=x y", "it's", "back\\slash", ""]
+        XCTAssertEqual(ArgSplitter.split(ArgSplitter.join(args)), args)
+    }
+}
