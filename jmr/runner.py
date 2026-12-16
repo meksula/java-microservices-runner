@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -13,7 +14,8 @@ from .config import Config, load_config
 from .external import ExternalProcess, kill_external
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
 from .pom import Coord
-from .settings import RunSettings, SettingsStore, apply_skip_tests
+from .settings import RunSettings, SettingsStore, apply_skip_tests, bind_args
+from .private import state_dir
 from .proc import Cancelled, LogBuffer, ProcessHolder, kill_tree, popen, run_streaming
 from .toolchain import JavaInstall, MavenInstall, detect_javas, detect_maven, java_env, local_repository, maven_for_project, pick_java
 from .workspace import Project, Service, Workspace, configured_port, scan
@@ -98,6 +100,8 @@ class Context:
         root = root.resolve()
         config = load_config(root)
         log_dir = root / ".jmr" / "logs"
+        if log_to_files:
+            state_dir(root)
         system = LogBuffer(file=(log_dir / "jmr.log") if log_to_files else None)
         ctx = cls(
             root=root,
@@ -220,9 +224,17 @@ class ServiceRunner:
             return self.service.run_config.describe(self.ctx.root)
         return None
 
+    @property
+    def local_only(self) -> bool:
+        for v in (self.settings.local_only, self.cfg.local_only):
+            if v is not None:
+                return v
+        return self.ctx.config.local_only
+
     def jvm_args(self) -> list[str]:
         s = self.settings
-        return [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *s.memory_args(), *s.jvm_args]
+        user = [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *s.memory_args(), *s.jvm_args]
+        return [*bind_args(self.local_only, user, self.program_args(), {**os.environ, **self.cfg.env}), *user]
 
     def program_args(self) -> list[str]:
         return [*self.cfg.args, *self.settings.args]

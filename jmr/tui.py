@@ -322,7 +322,7 @@ class JmrApp(App):
                 ext = r.external
                 t.append("\nPoza JMR: ", style="bold magenta")
                 t.append(ext.describe(), style="magenta")
-                t.append(f"\n  {ext.command[:160]}", style="grey50")
+                t.append(f"\n  {ext.display_command[:160]}", style="grey50")
                 armed = (self.kill_armed is not None and self.kill_armed[:2] == (r.name, ext.pid)
                          and time.monotonic() - self.kill_armed[2] < KILL_CONFIRM_SECONDS)
                 t.append("\n  'k' jeszcze raz = ubij ☠" if armed else "\n  'k' = ubij ten proces ☠",

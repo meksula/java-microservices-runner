@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from .pom import Coord, Pom
+from .private import strip_userinfo
 
 _COORD = re.compile(
     r"(?<![\w.\-/])([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+):(jar|pom|war|test-jar|bundle|zip|ejb|maven-plugin)"
@@ -53,12 +54,43 @@ def is_installed(local_repo: Path, coord: Coord) -> bool:
     return (d / f"{coord.artifact_id}-{coord.version}.pom").is_file()
 
 
+_GIT_CONFIG = {
+    "credential.interactive": "never",
+    "maintenance.auto": "false",
+    "gc.auto": "0",
+}
+
+
 def _git_env() -> dict[str, str]:
+    """Never ask for credentials: no terminal prompt, no askpass helper, ssh in batch mode.
+    Credential helpers (keychain) and SSH agents keep working. No background maintenance/gc."""
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GIT_ASKPASS"] = "echo"
+    env.pop("GIT_ASKPASS", None)
+    env.pop("SSH_ASKPASS", None)
+    env["SSH_ASKPASS_REQUIRE"] = "never"
+    env["GCM_INTERACTIVE"] = "never"
     env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    try:
+        n = int(env.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        n = 0
+    for key, value in _GIT_CONFIG.items():
+        env[f"GIT_CONFIG_KEY_{n}"] = key
+        env[f"GIT_CONFIG_VALUE_{n}"] = value
+        n += 1
+    env["GIT_CONFIG_COUNT"] = str(n)
     return env
+
+
+def remote_hosts(repo: Path) -> list[str]:
+    """Remote names with their URLs, credentials stripped, for logging before network access."""
+    out = []
+    for line in (git(repo, "remote", "-v", timeout=15) or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1] == "(fetch)":
+            out.append(f"{parts[0]} → {strip_userinfo(parts[1])}")
+    return out
 
 
 def git(repo: Path, *args: str, timeout: float = 60) -> str | None:
@@ -76,6 +108,8 @@ def git_toplevel(d: Path) -> Path | None:
 
 
 def pom_version_at(repo: Path, rev: str, pom_rel: str) -> str | None:
+    if rev.startswith("-"):
+        return None
     text = git(repo, "show", f"{rev}:{pom_rel}", timeout=20)
     if not text:
         return None
@@ -101,7 +135,7 @@ class Revision:
 
 
 def find_revision(repo: Path, pom_rel: str, version: str, artifact_id: str, workdir_pom: Path | None = None) -> Revision | None:
-    tags = (git(repo, "tag", "-l") or "").split()
+    tags = [t for t in (git(repo, "tag", "-l") or "").split() if not t.startswith("-")]
     cands = _tag_candidates(tags, version, artifact_id)
     for t in cands:
         if pom_version_at(repo, t, pom_rel) == version:
@@ -213,8 +247,12 @@ class LibraryBuilder:
                     return False
             else:
                 if self.ctx.config.git_fetch and top not in self.fetched:
-                    both("[jmr]   git fetch --all --tags")
-                    if git(top, "fetch", "--all", "--tags", "--quiet", timeout=90) is None:
+                    remotes = remote_hosts(top)
+                    if remotes:
+                        both(f"[jmr]   git fetch --all --tags (sieć: {', '.join(remotes)}; wyłącz: [jmr] git_fetch = false)")
+                    else:
+                        both("[jmr]   brak zdalnych repozytoriów, pomijam git fetch")
+                    if remotes and git(top, "fetch", "--all", "--tags", "--quiet", timeout=90) is None:
                         both("[jmr]   (fetch się nie udał, szukam w lokalnej historii)")
                     self.fetched.add(top)
                 use_module = module.pom.version and "${" not in module.pom.version and module.pom.version != root_pom.version
@@ -229,11 +267,12 @@ class LibraryBuilder:
                 if rev.rev == WORKTREE:
                     build_dir = project.root
                 else:
-                    tmp = Path(tempfile.mkdtemp(prefix=f"jmr-{project.name}-{version}-"))
-                    tmp.rmdir()
+                    holder_dir = Path(tempfile.mkdtemp(prefix=f"jmr-{project.name}-{version}-"))
+                    tmp = holder_dir / "src"
                     out = git(top, "worktree", "add", "--detach", str(tmp), rev.rev, timeout=120)
                     if out is None:
                         both(f"[jmr] ✗ git worktree add nie powiodło się dla {rev.rev}")
+                        shutil.rmtree(holder_dir, ignore_errors=True)
                         return False
                     cleanup = tmp
                     build_dir = tmp / os.path.relpath(project.root, top)
@@ -281,7 +320,7 @@ class LibraryBuilder:
             finally:
                 if cleanup is not None and top is not None:
                     git(top, "worktree", "remove", "--force", str(cleanup), timeout=60)
-                    shutil.rmtree(cleanup, ignore_errors=True)
+                    shutil.rmtree(cleanup.parent, ignore_errors=True)
                     git(top, "worktree", "prune", timeout=30)
 
     def install_in_place(self, project, log: LogFn, holder=None) -> bool:

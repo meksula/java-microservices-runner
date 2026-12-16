@@ -251,6 +251,18 @@ final class SettingsProtocolTests: XCTestCase {
         let e = try JSONDecoder().decode(EffectiveSettings.self, from: Data(json.utf8))
         XCTAssertEqual(e.runProfiles, "local")
         XCTAssertEqual(e.runConfig, "Orders (orders/.run/Orders.run.xml)")
+        XCTAssertNil(e.localOnly)
+    }
+
+    func testLocalOnly() throws {
+        let json = #"{"profiles":null,"tomlProfiles":null,"jvmArgs":["-Dserver.address=127.0.0.1"],"args":[],"buildArgs":[],"skipTests":true,"localOnly":true}"#
+        let e = try JSONDecoder().decode(EffectiveSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(e.localOnly, true)
+        let data = EngineCommand.configure(key: "svc:a", settings: ServiceSettings(localOnly: false)).encoded()
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual((obj?["settings"] as? [String: Any])?["localOnly"] as? Bool, false)
+        let empty = try JSONSerialization.jsonObject(with: EngineCommand.configure(key: "svc:a", settings: ServiceSettings()).encoded()) as? [String: Any]
+        XCTAssertTrue((empty?["settings"] as? [String: Any])?["localOnly"] is NSNull)
     }
 
     func testGitEncodingAndDecoding() throws {

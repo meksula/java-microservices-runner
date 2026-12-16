@@ -62,10 +62,13 @@ def test_runner_uses_settings(tmp_path):
     assert r.build_args() == ["-DskipTests"]
     ctx.settings.set("orders", RunSettings(profiles="dev", xms="512M", xmx="2048M", jvm_args=["-Dx=1"], skip_tests=False))
     assert r.profiles == "dev"
-    assert r.jvm_args() == ["-Xms512M", "-Xmx2048M", "-Dx=1"]
+    lo = ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1"]
+    assert r.jvm_args() == [*lo, "-Xms512M", "-Xmx2048M", "-Dx=1"]
     assert r.build_args() == []
     (tmp_path / "orders" / "src" / "main" / "resources" / "application-dev.yml").write_text("server:\n  port: 9999\n")
     assert r.expected_port == 9999
+    ctx.settings.set("orders", RunSettings(xmx="2048M", local_only=False))
+    assert r.jvm_args() == ["-Xmx2048M"]
 
 
 def test_available_profiles(tmp_path):
@@ -92,6 +95,8 @@ def test_configure_command(tmp_path):
     assert e["settings"]["xmx"] == "2048M"
     assert e["availableProfiles"] == ["local"]
     assert e["effective"] == {"profiles": "local", "tomlProfiles": None, "runProfiles": None,
-                              "runConfig": None, "jvmArgs": ["-Xms512M", "-Xmx2048M"],
-                              "args": [], "buildArgs": [], "skipTests": False, "testArgs": []}
+                              "runConfig": None,
+                              "jvmArgs": ["-Dserver.address=127.0.0.1", "-Dmanagement.server.address=127.0.0.1",
+                                          "-Xms512M", "-Xmx2048M"],
+                              "args": [], "buildArgs": [], "skipTests": False, "testArgs": [], "localOnly": True}
     assert Context.create(tmp_path, log_to_files=False).settings.get("orders").profiles == "local"

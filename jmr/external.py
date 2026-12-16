@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from .private import redact
 from .proc import IS_WINDOWS
 from .workspace import Service, spring_boot_main_class
 
@@ -43,9 +44,13 @@ class ExternalProcess:
         ports = f" na :{', :'.join(map(str, self.ports))}" if self.ports else ""
         return f"PID {self.pid} ({self.source}){ports}"
 
+    @property
+    def display_command(self) -> str:
+        return redact(self.command)
+
     def to_json(self) -> dict:
         return {"pid": self.pid, "source": self.source, "reason": self.reason, "ports": list(self.ports),
-                "command": self.command}
+                "command": self.display_command}
 
 
 def _run(cmd: list[str], timeout: float = 5.0) -> str | None:

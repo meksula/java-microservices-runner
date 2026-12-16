@@ -23,10 +23,13 @@ if [ ! -x "$VENV/bin/python" ]; then
   fi
   "$PY" -m venv "$VENV"
 fi
-if [ ! -f "$MARK" ] || [ "$DIR/pyproject.toml" -nt "$MARK" ]; then
-  echo "JMR: instaluję zależności…" >&2
-  "$VENV/bin/python" -m pip install -q --upgrade pip >/dev/null 2>&1 || true
-  "$VENV/bin/python" -m pip install -q -e "$DIR" >&2
+# Zależności tylko z requirements.lock (przypięte wersje + hashe sha256). Jedyny ruch sieciowy JMR:
+# pypi.org / files.pythonhosted.org przy pierwszym starcie i po zmianie lockfile'a.
+if [ ! -f "$MARK" ] || [ "$DIR/requirements.lock" -nt "$MARK" ]; then
+  echo "JMR: instaluję zależności (requirements.lock)…" >&2
+  "$VENV/bin/python" -m pip install -q --disable-pip-version-check --require-hashes --only-binary :all: \
+    -r "$DIR/requirements.lock" >&2
   touch "$MARK"
 fi
+export PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
 exec "$VENV/bin/python" -m jmr "$@"
