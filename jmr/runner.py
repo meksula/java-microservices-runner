@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import re
+import threading
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import Config, load_config
+from .deps import LibraryBuilder, parse_missing, parse_missing_package
+from .pom import Coord
+from .proc import Cancelled, LogBuffer, ProcessHolder, kill_tree, popen, run_streaming
+from .toolchain import JavaInstall, MavenInstall, detect_javas, detect_maven, java_env, local_repository, maven_for_project, pick_java
+from .workspace import Project, Service, Workspace, configured_port, scan
+
+_PORT = re.compile(r"(?:Tomcat|Jetty|Netty|Undertow)\S* started on port(?:\(s\))?:?\s*(\d+)")
+_STARTED = re.compile(r"Started \S+ in [\d.,]+ seconds")
+_PORT_IN_USE = re.compile(r"Port (\d+) was already in use|Address already in use")
+
+STOPPED, BUILDING, STARTING, RUNNING, STOPPING, FAILED = "stopped", "building", "starting", "running", "stopping", "failed"
+ACTIVE = {BUILDING, STARTING, RUNNING, STOPPING}
+
+
+class BuildFailed(Exception):
+    pass
+
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", name)
+
+
+@dataclass
+class Context:
+    root: Path
+    config: Config
+    workspace: Workspace
+    javas: list[JavaInstall]
+    maven: MavenInstall | None
+    local_repo: Path
+    log_dir: Path
+    system_log: LogBuffer
+    library_logs: dict[str, LogBuffer] = field(default_factory=dict)
+    builder: LibraryBuilder | None = None
+
+    @classmethod
+    def create(cls, root: Path, log_to_files: bool = True) -> "Context":
+        root = root.resolve()
+        config = load_config(root)
+        log_dir = root / ".jmr" / "logs"
+        system = LogBuffer(file=(log_dir / "jmr.log") if log_to_files else None)
+        ctx = cls(
+            root=root,
+            config=config,
+            workspace=scan(root, config),
+            javas=detect_javas(config.java_homes),
+            maven=detect_maven(config.maven),
+            local_repo=local_repository(),
+            log_dir=log_dir if log_to_files else Path(),
+            system_log=system,
+        )
+        ctx.builder = LibraryBuilder(ctx)
+        if log_to_files:
+            for p in ctx.workspace.libraries:
+                ctx.library_logs[p.name] = LogBuffer(file=log_dir / f"lib-{_safe(p.name)}.log")
+        return ctx
+
+    def library_log(self, name: str):
+        buf = self.library_logs.get(name)
+        return buf.write if buf else None
+
+    def describe(self) -> list[str]:
+        ws = self.workspace
+        lines = [f"Katalog: {self.root}"]
+        if self.config.path:
+            lines.append(f"Konfiguracja: {self.config.path}")
+        lines += [f"⚠ {w}" for w in self.config.warnings]
+        lines.append(f"Maven: {self.maven} [{self.maven.source}]" if self.maven else "✗ Maven: nie znaleziono (ustaw [maven] home w jmr.toml)")
+        lines.append(f"Lokalne repo Mavena: {self.local_repo}")
+        if self.javas:
+            lines.append("Znalezione JDK:")
+            lines += [f"  • {j.major:>3}  {j.version:<14} {j.home}  [{j.source}]" for j in self.javas]
+        else:
+            lines.append("✗ Nie znaleziono żadnego JDK")
+        lines.append(f"Serwisy ({len(ws.services)}):")
+        for s in ws.services:
+            jv = s.project.java_version()
+            java, warn = pick_java(self.javas, jv or self.config.default_java, self.config.java_homes)
+            port = f":{s.config_port}" if s.config_port else ""
+            lines.append(f"  • {s.name:<30} Java {jv or str(self.config.default_java) + ' (domyślnie)'}"
+                         f" → {java.home if java else 'BRAK'} {port}" + (f"  ⚠ {warn}" if warn else ""))
+        lines.append(f"Biblioteki ({len(ws.libraries)}):")
+        for p in ws.libraries:
+            lines.append(f"  • {p.name:<30} {p.root_pom.coord}  Java {p.java_version() or '?'}")
+        lines += [f"⚠ {e}" for e in ws.errors]
+        return lines
+
+
+def find_runnable_jar(module_dir: Path) -> Path | None:
+    target = module_dir / "target"
+    if not target.is_dir():
+        return None
+    bad = ("-sources.jar", "-javadoc.jar", "-tests.jar", "-test-sources.jar", "-plain.jar")
+    cands = []
+    for p in list(target.glob("*.jar")) + list(target.glob("*.war")):
+        if p.name.endswith(bad) or p.name.startswith("original-"):
+            continue
+        score = 0
+        try:
+            with zipfile.ZipFile(p) as z:
+                mf = z.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
+        except (KeyError, OSError, zipfile.BadZipFile):
+            continue
+        if "Start-Class:" in mf:
+            score = 2
+        elif "Main-Class:" in mf:
+            score = 1
+        if score:
+            cands.append((score, p.stat().st_mtime, p))
+    if not cands:
+        return None
+    cands.sort(reverse=True)
+    return cands[0][2]
+
+
+class ServiceRunner:
+    def __init__(self, service: Service, ctx: Context) -> None:
+        self.service = service
+        self.ctx = ctx
+        self.name = service.name
+        self.cfg = ctx.config.service(service.name)
+        self.log = LogBuffer(file=(ctx.log_dir / f"{_safe(service.name)}.log") if ctx.log_dir != Path() else None)
+        self.state = STOPPED
+        self.ports: list[int] = []
+        self.message = ""
+        self.java: JavaInstall | None = None
+        self.started_at: float | None = None
+        self.holder = ProcessHolder()
+        self.thread: threading.Thread | None = None
+        self.process = None
+        self.lock = threading.Lock()
+
+    @property
+    def port(self) -> int | None:
+        return self.ports[0] if self.ports else None
+
+    @property
+    def expected_port(self) -> int | None:
+        return self.cfg.port or configured_port(self.service.dir, self.cfg.profiles) or self.service.config_port
+
+    @property
+    def active(self) -> bool:
+        return self.state in ACTIVE
+
+    def java_major(self) -> int:
+        return self.cfg.java or self.service.project.java_version() or self.ctx.config.default_java
+
+    def _say(self, msg: str) -> None:
+        self.log.write(f"[jmr] {msg}")
+
+    def start(self, build: bool = True) -> bool:
+        with self.lock:
+            if self.active:
+                return False
+            self.state = BUILDING if build else STARTING
+            self.holder.reset()
+            self.ports = []
+            self.message = ""
+            self.thread = threading.Thread(target=self._run, args=(build,), daemon=True, name=f"jmr-{self.name}")
+            self.thread.start()
+            return True
+
+    def build_only(self) -> bool:
+        with self.lock:
+            if self.active:
+                return False
+            self.state = BUILDING
+            self.holder.reset()
+            self.message = ""
+            self.thread = threading.Thread(target=self._run, args=(True, False), daemon=True)
+            self.thread.start()
+            return True
+
+    def stop(self, wait: bool = False) -> None:
+        if not self.active:
+            return
+        self.state = STOPPING
+        self._say("Zatrzymuję…")
+        t = threading.Thread(target=self.holder.cancel, daemon=True)
+        t.start()
+        if wait:
+            t.join(timeout=25)
+            if self.thread:
+                self.thread.join(timeout=5)
+
+    def restart(self, build: bool = True) -> None:
+        def go() -> None:
+            self.stop(wait=True)
+            if self.thread:
+                self.thread.join(timeout=30)
+            self.start(build)
+        threading.Thread(target=go, daemon=True).start()
+
+    def _run(self, build: bool, run: bool = True) -> None:
+        try:
+            major = self.java_major()
+            self.java, warn = pick_java(self.ctx.javas, major, self.ctx.config.java_homes)
+            if warn:
+                self._say(f"⚠ {warn}")
+            if self.java is None:
+                raise BuildFailed(f"Brak JDK {major}")
+            jar = None if build else find_runnable_jar(self.service.dir)
+            if jar is None:
+                self.state = BUILDING
+                self._build()
+                jar = find_runnable_jar(self.service.dir)
+                if jar is None:
+                    raise BuildFailed(f"Build OK, ale nie znalazłem wykonywalnego jara w {self.service.dir / 'target'}")
+            if not run:
+                self.state = STOPPED
+                self.message = "Zbudowano"
+                return
+            self._launch(jar)
+        except Cancelled:
+            self.state = STOPPED
+            self.message = "Zatrzymano"
+            self._say("Zatrzymano")
+        except BuildFailed as e:
+            self.state = FAILED
+            self.message = str(e)
+            self._say(f"✗ {e}")
+        except Exception as e:
+            self.state = FAILED
+            self.message = f"Błąd: {e}"
+            self._say(f"✗ Nieoczekiwany błąd: {e!r}")
+
+    def _maven(self) -> MavenInstall:
+        mvn = maven_for_project(self.service.project.root, self.ctx.maven)
+        if mvn is None:
+            raise BuildFailed("Nie znaleziono Mavena (ustaw [maven] home w jmr.toml)")
+        return mvn
+
+    def _build(self) -> None:
+        project: Project = self.service.project
+        builder = self.ctx.builder
+        assert builder is not None
+        mvn = self._maven()
+        own = project.own_coords()
+        pre = builder.local_missing([m.pom for m in project.modules], own)
+        if pre:
+            self._say(f"Brakujące lokalne biblioteki: {', '.join(map(str, pre))}")
+            errs = builder.ensure(pre, self.log.write, self.holder)
+            for e in errs:
+                self._say(f"⚠ {e}")
+        cmd = [*mvn.command, "-B", "package", *self.ctx.config.build_args]
+        if self.service.module.rel:
+            cmd += ["-pl", self.service.module.rel, "-am"]
+        env = java_env(self.java)
+        rebuilt_for_packages = False
+        for attempt in range(6):
+            self._say(f"$ {' '.join(cmd)}  (JDK {self.java.major if self.java else '?'}, {project.root})")
+            missing: list[Coord] = []
+            packages: set[str] = set()
+
+            def on_line(line: str) -> None:
+                self.log.write(line)
+                missing.extend(parse_missing(line))
+                pkg = parse_missing_package(line)
+                if pkg:
+                    packages.add(pkg)
+
+            code = run_streaming(cmd, project.root, env, on_line, self.holder)
+            if code == 0:
+                self._say("✓ Build OK")
+                return
+            missing = [c for c in missing if c.ga not in own]
+            if missing:
+                self._say(f"Maven nie widzi: {', '.join(sorted(set(map(str, missing))))} → buduję z gita")
+                errs = builder.ensure(missing, self.log.write, self.holder)
+                if errs:
+                    raise BuildFailed("; ".join(errs))
+                continue
+            if packages and not rebuilt_for_packages:
+                libs = self._libs_for_packages(packages, own)
+                if libs:
+                    rebuilt_for_packages = True
+                    self._say(f"Brakujące pakiety {', '.join(sorted(packages))} → przebudowuję {', '.join(map(str, libs))}")
+                    errs = builder.ensure(libs, self.log.write, self.holder, force=True)
+                    if errs:
+                        raise BuildFailed("; ".join(errs))
+                    continue
+            raise BuildFailed(f"Build nie powiódł się (kod {code}), szczegóły w logu")
+        raise BuildFailed("Build nie powiódł się po kilku próbach")
+
+    def _libs_for_packages(self, packages: set[str], own: set) -> list[Coord]:
+        out = []
+        for m in self.service.project.modules:
+            for c in m.pom.resolved_dependencies():
+                if c.ga in own or not c.group_id or not c.version or "${" in c.version:
+                    continue
+                if self.ctx.workspace.find_artifact(c.group_id, c.artifact_id) is None:
+                    continue
+                if any(p == c.group_id or p.startswith(c.group_id + ".") for p in packages) and c not in out:
+                    out.append(c)
+        return out
+
+    def _launch(self, jar: Path) -> None:
+        java = self.java
+        assert java is not None
+        cmd = [str(java.java), *self.ctx.config.jvm_args, *self.cfg.jvm_args]
+        if self.cfg.profiles:
+            cmd.append(f"-Dspring.profiles.active={self.cfg.profiles}")
+        cmd += ["-jar", str(jar), *self.cfg.args]
+        env = java_env(java)
+        env.update(self.cfg.env)
+        self.state = STARTING
+        self.started_at = time.time()
+        self._say(f"$ {' '.join(cmd)}")
+        with self.holder.lock:
+            if self.holder.cancelled:
+                raise Cancelled()
+            proc = popen(cmd, self.service.dir, env)
+            self.holder.proc = proc
+            self.process = proc
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip("\r\n")
+            self.log.write(line)
+            m = _PORT.search(line)
+            if m:
+                p = int(m.group(1))
+                if p not in self.ports:
+                    self.ports.append(p)
+                if self.state == STARTING:
+                    self.state = RUNNING
+            elif self.state == STARTING and _STARTED.search(line):
+                self.state = RUNNING
+            elif _PORT_IN_USE.search(line):
+                self.message = "Port zajęty"
+        code = proc.wait()
+        self.process = None
+        with self.holder.lock:
+            self.holder.proc = None
+            cancelled = self.holder.cancelled
+        if cancelled or code in (0, 130, 143, -15):
+            self.state = STOPPED
+            self.message = "Zatrzymano" if cancelled else f"Zakończony (kod {code})"
+            self._say(self.message)
+        else:
+            self.state = FAILED
+            self.message = self.message or f"Proces zakończył się kodem {code}"
+            self._say(f"✗ {self.message}")
+        self.ports = []
+
+    def kill_now(self) -> None:
+        p = self.holder.proc
+        self.holder.cancelled = True
+        if p is not None:
+            kill_tree(p, timeout=8)

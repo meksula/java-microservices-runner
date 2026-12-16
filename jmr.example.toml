@@ -1,0 +1,26 @@
+# Skopiuj jako jmr.toml do katalogu z mikroserwisami (tego, który podajesz jmr). Wszystko jest opcjonalne.
+
+[jmr]
+git_fetch = true        # przed szukaniem wersji biblioteki: git fetch --all --tags
+scan_depth = 2          # jak głęboko szukać projektów z pom.xml
+jvm_args = []           # dodawane do każdego serwisu
+
+[java]
+default = 21            # gdy pom.xml nie mówi, której Javy użyć
+# 21 = "~/.sdkman/candidates/java/21.0.5-tem"   # wymuszenie konkretnego JDK dla danej wersji
+# 25 = "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home"
+
+[maven]
+# home = "/opt/homebrew/Cellar/maven/3.9.9/libexec"
+build_args = ["-DskipTests"]            # mvn package dla serwisów
+library_build_args = ["-DskipTests"]    # mvn install dla bibliotek
+
+# Nazwa sekcji = nazwa serwisu z lewego panelu
+[services.user-service]
+profiles = "local"
+jvm_args = ["-Xmx512m"]
+args = []
+env = { SPRING_DATASOURCE_URL = "jdbc:postgresql://localhost:5432/users" }
+# java = 25            # wymuś wersję Javy
+# port = 8081          # port pokazywany zanim serwis wstanie
+# skip = true          # ukryj serwis
