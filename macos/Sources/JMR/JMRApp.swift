@@ -92,6 +92,28 @@ struct JMRCommands: Commands {
                 .keyboardShortcut("k")
                 .disabled(entry == nil)
         }
+        CommandMenu("Grupy") {
+            let groups = model.session?.groups ?? []
+            ForEach(Array(groups.prefix(9).enumerated()), id: \.element.id) { i, g in
+                Button("\(g.isActive ? "Zatrzymaj" : "Uruchom") \(g.name)") { model.session?.toggleGroup(g) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+            }
+            ForEach(Array(groups.dropFirst(9))) { g in
+                Button("\(g.isActive ? "Zatrzymaj" : "Uruchom") \(g.name)") { model.session?.toggleGroup(g) }
+            }
+            if !groups.isEmpty { Divider() }
+            Button("Nowa grupa…") { model.session?.newGroup() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(model.session == nil)
+            Button("Dodaj wybrany serwis do nowej grupy…") {
+                model.withSelection { s, e in s.newGroup(with: [e.name]) }
+            }
+            .disabled(model.session?.selectedEntry?.kind != .service)
+            if let g = model.session?.selectedGroup {
+                Button("Uruchom tylko \(g.name) (zatrzymaj resztę)") { model.session?.startGroup(g, exclusive: true) }
+                Button("Edytuj \(g.name)…") { model.session?.editGroup(g) }
+            }
+        }
         CommandMenu("Git") {
             let hasGit = model.session?.hasGit ?? false
             Button("Fetch wszystkie repozytoria") { model.session?.gitFetch() }

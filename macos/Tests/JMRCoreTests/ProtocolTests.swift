@@ -46,6 +46,46 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(cmd?["pid"] as? Int, 4321)
     }
 
+    func testGroups() throws {
+        let json = """
+        {"type":"groups","groups":[{"name":"e2e","services":["orders","billing","ghost"],"missing":["ghost"],
+         "running":1,"active":2,"failed":0,"external":0},{"name":"pusta","services":[],"missing":[],"running":0,"active":0,"failed":0,"external":0}]}
+        """
+        guard case let .groups(g) = try EngineEvent.decode(Data(json.utf8)) else { return XCTFail() }
+        XCTAssertEqual(g.count, 2)
+        XCTAssertEqual(g[0].key, "grp:e2e")
+        XCTAssertEqual(g[0].progress, "1/2")
+        XCTAssertTrue(g[0].isActive)
+        XCTAssertFalse(g[0].allRunning)
+        XCTAssertFalse(g[1].allRunning)
+        let hello = """
+        {"type":"hello","protocol":1,"version":"0.2.0","root":"/w","maven":null,"localRepo":"/r","javas":[],"errors":[],
+         "entries":[{"key":"svc:orders","kind":"service","name":"orders","state":"stopped","message":"","ports":[],"groups":["e2e"]}],
+         "groups":[{"name":"e2e","services":["orders"],"missing":[],"running":0,"active":0,"failed":0,"external":0}]}
+        """
+        guard case let .hello(h) = try EngineEvent.decode(Data(hello.utf8)) else { return XCTFail() }
+        XCTAssertEqual(h.groups?.first?.services, ["orders"])
+        XCTAssertEqual(h.entries[0].groups, ["e2e"])
+        let old = #"{"type":"hello","protocol":1,"version":"0.1","root":"/w","localRepo":"/r","javas":[],"errors":[],"entries":[]}"#
+        guard case let .hello(h2) = try EngineEvent.decode(Data(old.utf8)) else { return XCTFail() }
+        XCTAssertNil(h2.groups)
+
+        func obj(_ c: EngineCommand) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: c.encoded()) as? [String: Any])
+        }
+        let save = try obj(.groupSave(name: "e2e", services: ["a", "b"], oldName: "old"))
+        XCTAssertEqual(save["cmd"] as? String, "group_save")
+        XCTAssertEqual(save["services"] as? [String], ["a", "b"])
+        XCTAssertEqual(save["oldName"] as? String, "old")
+        XCTAssertNil(try obj(.groupSave(name: "e2e", services: [], oldName: nil))["oldName"])
+        let start = try obj(.groupStart(name: "e2e", build: false, exclusive: true))
+        XCTAssertEqual(start["cmd"] as? String, "group_start")
+        XCTAssertEqual(start["exclusive"] as? Bool, true)
+        XCTAssertEqual(start["build"] as? Bool, false)
+        XCTAssertEqual(try obj(.groupMembership(key: "svc:a", groups: ["x"]))["groups"] as? [String], ["x"])
+        XCTAssertEqual(try obj(.groupDelete(name: "e2e"))["cmd"] as? String, "group_delete")
+    }
+
     func testUnknownStateFallsBack() {
         XCTAssertEqual(Entry(key: "svc:a", kind: .service, name: "a", state: "weird").runState, .stopped)
     }

@@ -147,6 +147,38 @@ public struct ExternalProcess: Codable, Equatable, Sendable {
     }
 }
 
+/// A named set of services stored in <dir>/.jmr/settings.json, started with one click.
+public struct ServiceGroup: Codable, Identifiable, Equatable, Sendable {
+    public var name: String
+    public var services: [String]
+    /// Members that are not services of the opened folder (renamed or from another workspace).
+    public var missing: [String]
+    public var running: Int
+    public var active: Int
+    public var failed: Int
+    public var external: Int
+
+    public init(name: String, services: [String], missing: [String] = [], running: Int = 0, active: Int = 0,
+                failed: Int = 0, external: Int = 0) {
+        self.name = name
+        self.services = services
+        self.missing = missing
+        self.running = running
+        self.active = active
+        self.failed = failed
+        self.external = external
+    }
+
+    public var id: String { name }
+    public var key: String { Self.key(name) }
+    public var available: Int { services.count - missing.count }
+    public var isActive: Bool { active > 0 }
+    public var allRunning: Bool { available > 0 && running == available }
+    public var progress: String { "\(running)/\(available)" }
+
+    public static func key(_ name: String) -> String { "grp:\(name)" }
+}
+
 public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var key: String
     public var kind: EntryKind
@@ -167,6 +199,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var tests: TestSummary?
     public var git: GitInfo?
     public var external: ExternalProcess?
+    /// Groups this service belongs to (services only).
+    public var groups: [String]?
 
     public var id: String { key }
     public var runState: RunState { RunState(rawValue: state) ?? .stopped }
@@ -210,6 +244,7 @@ public struct Hello: Codable, Equatable, Sendable {
     public var javas: [JavaInfo]
     public var errors: [String]
     public var entries: [Entry]
+    public var groups: [ServiceGroup]?
 }
 
 public enum NoticeLevel: String, Codable, Sendable {
@@ -219,6 +254,7 @@ public enum NoticeLevel: String, Codable, Sendable {
 public enum EngineEvent: Equatable, Sendable {
     case hello(Hello)
     case entries([Entry])
+    case groups([ServiceGroup])
     case log(key: String, lines: [String], reset: Bool)
     case notice(level: NoticeLevel, text: String)
     case pong
@@ -227,6 +263,7 @@ public enum EngineEvent: Equatable, Sendable {
 
     private struct Envelope: Decodable { var type: String }
     private struct EntriesBody: Decodable { var entries: [Entry] }
+    private struct GroupsBody: Decodable { var groups: [ServiceGroup] }
     private struct LogBody: Decodable { var key: String; var lines: [String]; var reset: Bool }
     private struct NoticeBody: Decodable { var level: String; var text: String }
 
@@ -238,6 +275,8 @@ public enum EngineEvent: Equatable, Sendable {
             return .hello(try decoder.decode(Hello.self, from: data))
         case "entries":
             return .entries(try decoder.decode(EntriesBody.self, from: data).entries)
+        case "groups":
+            return .groups(try decoder.decode(GroupsBody.self, from: data).groups)
         case "log":
             let b = try decoder.decode(LogBody.self, from: data)
             return .log(key: b.key, lines: b.lines, reset: b.reset)
@@ -266,6 +305,15 @@ public enum EngineCommand: Equatable, Sendable {
     case configure(key: String, settings: ServiceSettings)
     case startAll(build: Bool)
     case stopAll
+    /// Creates or updates a group; oldName renames an existing one.
+    case groupSave(name: String, services: [String], oldName: String?)
+    case groupDelete(name: String)
+    /// exclusive stops every service outside the group first.
+    case groupStart(name: String, build: Bool, exclusive: Bool)
+    case groupStop(name: String)
+    case groupRestart(name: String)
+    /// Puts a service in exactly these groups (missing ones are created).
+    case groupMembership(key: String, groups: [String])
     /// keys == nil means every repository in the workspace.
     case gitFetch(keys: [String]?, parallel: Bool)
     case gitPull(keys: [String]?, parallel: Bool)
@@ -285,6 +333,16 @@ public enum EngineCommand: Equatable, Sendable {
         case let .configure(key, settings): return ["cmd": "configure", "key": key, "settings": settings.json]
         case let .startAll(build): return ["cmd": "start_all", "build": build]
         case .stopAll: return ["cmd": "stop_all"]
+        case let .groupSave(name, services, oldName):
+            var d: [String: Any] = ["cmd": "group_save", "name": name, "services": services]
+            if let oldName { d["oldName"] = oldName }
+            return d
+        case let .groupDelete(name): return ["cmd": "group_delete", "name": name]
+        case let .groupStart(name, build, exclusive):
+            return ["cmd": "group_start", "name": name, "build": build, "exclusive": exclusive]
+        case let .groupStop(name): return ["cmd": "group_stop", "name": name]
+        case let .groupRestart(name): return ["cmd": "group_restart", "name": name, "build": true]
+        case let .groupMembership(key, groups): return ["cmd": "group_membership", "key": key, "groups": groups]
         case let .gitFetch(keys, parallel): return Self.git("git_fetch", keys, parallel)
         case let .gitPull(keys, parallel): return Self.git("git_pull", keys, parallel)
         case .gitStatus: return ["cmd": "git_status"]
