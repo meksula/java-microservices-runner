@@ -78,6 +78,7 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "⚠ codesign ad-hoc nie powiódł się (aplikacja i tak powinna działać lokalnie)" >&2
 fi
 
+touch "$APP"
 echo "✓ Zbudowano $APP"
 if [ -n "$INSTALL" ]; then
   mkdir -p "$INSTALL"

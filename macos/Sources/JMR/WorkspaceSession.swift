@@ -99,7 +99,6 @@ final class WorkspaceSession: ObservableObject, Identifiable {
                 show(Notice(level: .warning, text: "Wersja protokołu silnika (\(h.protocol)) różni się od aplikacji (\(supportedProtocol)). Zaktualizuj repozytorium JMR."))
             }
             if selection == nil { selection = services.first?.key ?? "jmr" }
-            if CommandLine.arguments.contains("--start-all") { startAll() }
         case let .entries(list):
             entries = list
         case let .log(key, lines, reset):
@@ -144,6 +143,7 @@ final class WorkspaceSession: ObservableObject, Identifiable {
     func stop(_ key: String) { engine.send(.stop(key: key)) }
     func restart(_ key: String) { engine.send(.restart(key: key, build: true)) }
     func build(_ key: String) { engine.send(.build(key: key)) }
+    func configure(_ key: String, _ settings: ServiceSettings) { engine.send(.configure(key: key, settings: settings)) }
     func startAll() { engine.send(.startAll(build: true)) }
     func stopAll() { engine.send(.stopAll) }
 

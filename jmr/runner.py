@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import Config, load_config
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
 from .pom import Coord
+from .settings import RunSettings, SettingsStore, apply_skip_tests
 from .proc import Cancelled, LogBuffer, ProcessHolder, kill_tree, popen, run_streaming
 from .toolchain import JavaInstall, MavenInstall, detect_javas, detect_maven, java_env, local_repository, maven_for_project, pick_java
 from .workspace import Project, Service, Workspace, configured_port, scan
@@ -42,6 +43,7 @@ class Context:
     system_log: LogBuffer
     library_logs: dict[str, LogBuffer] = field(default_factory=dict)
     builder: LibraryBuilder | None = None
+    settings: SettingsStore | None = None
 
     @classmethod
     def create(cls, root: Path, log_to_files: bool = True) -> "Context":
@@ -60,6 +62,8 @@ class Context:
             system_log=system,
         )
         ctx.builder = LibraryBuilder(ctx)
+        ctx.settings = SettingsStore(root)
+        config.warnings.extend(ctx.settings.warnings)
         if log_to_files:
             for p in ctx.workspace.libraries:
                 ctx.library_logs[p.name] = LogBuffer(file=log_dir / f"lib-{_safe(p.name)}.log")
@@ -145,8 +149,26 @@ class ServiceRunner:
         return self.ports[0] if self.ports else None
 
     @property
+    def settings(self) -> RunSettings:
+        return self.ctx.settings.get(self.name) if self.ctx.settings else RunSettings()
+
+    @property
+    def profiles(self) -> str | None:
+        return self.settings.profiles or self.cfg.profiles
+
+    def jvm_args(self) -> list[str]:
+        s = self.settings
+        return [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *s.memory_args(), *s.jvm_args]
+
+    def program_args(self) -> list[str]:
+        return [*self.cfg.args, *self.settings.args]
+
+    def build_args(self) -> list[str]:
+        return apply_skip_tests(self.ctx.config.build_args, self.settings.skip_tests)
+
+    @property
     def expected_port(self) -> int | None:
-        return self.cfg.port or configured_port(self.service.dir, self.cfg.profiles) or self.service.config_port
+        return self.cfg.port or configured_port(self.service.dir, self.profiles) or self.service.config_port
 
     @property
     def active(self) -> bool:
@@ -252,7 +274,7 @@ class ServiceRunner:
             errs = builder.ensure(pre, self.log.write, self.holder)
             for e in errs:
                 self._say(f"⚠ {e}")
-        cmd = [*mvn.command, "-B", "package", *self.ctx.config.build_args]
+        cmd = [*mvn.command, "-B", "package", *self.build_args()]
         if self.service.module.rel:
             cmd += ["-pl", self.service.module.rel, "-am"]
         env = java_env(self.java)
@@ -307,10 +329,10 @@ class ServiceRunner:
     def _launch(self, jar: Path) -> None:
         java = self.java
         assert java is not None
-        cmd = [str(java.java), *self.ctx.config.jvm_args, *self.cfg.jvm_args]
-        if self.cfg.profiles:
-            cmd.append(f"-Dspring.profiles.active={self.cfg.profiles}")
-        cmd += ["-jar", str(jar), *self.cfg.args]
+        cmd = [str(java.java), *self.jvm_args()]
+        if self.profiles:
+            cmd.append(f"-Dspring.profiles.active={self.profiles}")
+        cmd += ["-jar", str(jar), *self.program_args()]
         env = java_env(java)
         env.update(self.cfg.env)
         self.state = STARTING

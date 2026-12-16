@@ -22,6 +22,7 @@ struct DetailView: View {
 struct HeaderView: View {
     @ObservedObject var session: WorkspaceSession
     let entry: Entry
+    @State private var showSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -53,6 +54,11 @@ struct HeaderView: View {
     private var actions: some View {
         HStack(spacing: 6) {
             if entry.kind == .service {
+                Button { showSettings = true } label: { Label("Ustawienia", systemImage: "slider.horizontal.3") }
+                    .help("Profile Springa, pamięć (-Xms/-Xmx), opcje JVM, testy")
+                    .popover(isPresented: $showSettings, arrowEdge: .bottom) {
+                        RunSettingsView(session: session, entry: entry) { showSettings = false }
+                    }
                 if entry.runState.isActive {
                     Button { session.stop(entry.key) } label: { Label("Stop", systemImage: "stop.fill") }
                         .tint(.red)
@@ -87,6 +93,12 @@ struct HeaderView: View {
                 GridRow {
                     label("Port")
                     portView
+                }
+            }
+            if entry.kind == .service, let eff = entry.effective {
+                GridRow {
+                    label("Uruchamianie")
+                    RunSummary(effective: eff)
                 }
             }
             if entry.kind != .system {
@@ -173,5 +185,28 @@ struct StateBadge: View {
             .padding(.vertical, 2)
             .background(Capsule().fill(entry.statusColor.opacity(0.18)))
             .foregroundStyle(entry.statusColor)
+    }
+}
+
+struct RunSummary: View {
+    let effective: EffectiveSettings
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let p = effective.profiles {
+                Tag(text: "profile: \(p)")
+            } else {
+                Text("profil domyślny").font(.caption).foregroundStyle(.secondary)
+            }
+            Tag(text: effective.skipTests ? "bez testów" : "z testami")
+            if !effective.jvmArgs.isEmpty {
+                Text(effective.jvmArgs.joined(separator: " "))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .textSelection(.enabled)
+            }
+        }
     }
 }

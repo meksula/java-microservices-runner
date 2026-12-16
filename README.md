@@ -48,6 +48,8 @@ cd ~/tools/jmr/macos
 open ~/Applications/JMR.app
 ```
 
+Ikona aplikacji leży w `macos/Resources/AppIcon.png` (1024×1024); `build-app.sh` sam robi z niej `AppIcon.icns`. Jeśli Dock dalej pokazuje starą ikonę, usuń stary `JMR.app`, zainstaluj ponownie i zrestartuj Docka (`killall Dock`).
+
 Bez `--install` aplikacja ląduje w `macos/dist/JMR.app`. Skrypt zapisuje w aplikacji ścieżkę do `jmr.sh` z tego repozytorium, więc nie przenoś potem katalogu repo (albo przebuduj aplikację, albo wskaż `jmr.sh` w Ustawieniach, `⌘,`). Po `git pull` wystarczy ponownie uruchomić `./build-app.sh --install`.
 
 Do pracy nad samą aplikacją: `cd macos && swift run` albo `open macos/Package.swift` (otwiera projekt w Xcode, potem `⌘R`).
@@ -60,6 +62,7 @@ Pierwsze otwarcie katalogu trwa dłużej, bo `jmr.sh` tworzy `.venv` i instaluje
 - **Okno katalogu:** po lewej serwisy (status, port, przycisk ▶/■) i biblioteki, po prawej log wybranej pozycji. Nad logiem: stan, port (klikalny `localhost:PORT`), Java z `pom.xml` i JDK, którego JMR użyje, katalog i plik logu.
 - **Przycisk „Środowisko”** na pasku narzędzi pokazuje JDK, Mavena i tabelę „projekt → wersja Javy z pom.xml → wybrane JDK”, z ostrzeżeniem, gdy brakuje właściwego JDK.
 - **Logi** to zwykłe pole tekstowe: zaznaczasz myszką i `⌘C`, `⌘A` zaznacza wszystko, `⌘F` szuka. „Kopiuj log” (`⇧⌘C`) kopiuje cały log. Bez zawijania wierszy.
+- **Ustawienia serwisu** (przycisk „Ustawienia” nad logiem): profile Springa (z podpowiedzią profili wykrytych z `application-*.yml/properties`), pamięć `-Xms`/`-Xmx` (np. 512M / 2048M), dodatkowe opcje JVM, argumenty programu i przełącznik „Pomijaj testy przy buildzie” (`-DskipTests`). Na dole jest podgląd komend `mvn` i `java`. Ustawienia zapisują się w `KATALOG/.jmr/settings.json`, działają od następnego startu (dla działającego serwisu jest „Zapisz i zrestartuj”) i nadpisują to, co jest w `jmr.toml`. Wersja terminalowa też z nich korzysta.
 - Prawy klik na serwisie: start, start bez buildu, stop, restart, build, otwórz/kopiuj `http://localhost:PORT`, pokaż w Finderze.
 
 | Skrót | Akcja |

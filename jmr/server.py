@@ -10,10 +10,12 @@ from typing import Any, Callable, TextIO
 from . import __version__
 from .proc import LogBuffer
 from .runner import BUILDING, FAILED, STOPPED, Context, ServiceRunner
+from .settings import RunSettings, SettingsError, skips_tests
 from .toolchain import pick_java
+from .workspace import available_profiles
 
 PROTOCOL = 1
-COMMANDS = {"start", "stop", "restart", "build", "clear", "start_all", "stop_all", "ping", "quit"}
+COMMANDS = {"configure", "start", "stop", "restart", "build", "clear", "start_all", "stop_all", "ping", "quit"}
 
 
 class LibState:
@@ -36,6 +38,7 @@ class Server:
         self.last_entries: list[dict] | None = None
         self.stopping = threading.Event()
         self.planned: dict[int, tuple[str | None, str | None]] = {}
+        self.profile_cache: dict[str, list[str]] = {}
 
     def planned_java(self, major: int | None) -> tuple[str | None, str | None]:
         major = major or self.ctx.config.default_java
@@ -84,6 +87,16 @@ class Server:
                 "dir": str(r.service.dir),
                 "logFile": str(r.log.file) if r.log.file else None,
                 "coord": str(r.service.module.coord),
+                "availableProfiles": self.profiles_for(r),
+                "settings": r.settings.to_json(),
+                "effective": {
+                    "profiles": r.profiles,
+                    "tomlProfiles": r.cfg.profiles,
+                    "jvmArgs": r.jvm_args(),
+                    "args": r.program_args(),
+                    "buildArgs": r.build_args(),
+                    "skipTests": skips_tests(r.build_args()),
+                },
             }
         if key.startswith("lib:"):
             name = key[4:]
@@ -122,6 +135,27 @@ class Server:
             "logFile": str(self.ctx.system_log.file) if self.ctx.system_log.file else None,
             "coord": None,
         }
+
+    def profiles_for(self, r: ServiceRunner) -> list[str]:
+        if r.name not in self.profile_cache:
+            self.profile_cache[r.name] = available_profiles(r.service.dir)
+        return self.profile_cache[r.name]
+
+    def configure(self, r: ServiceRunner, data: object) -> None:
+        if not isinstance(data, dict):
+            raise SettingsError("settings: oczekiwano obiektu")
+        settings = RunSettings.from_json(data)
+        self.ctx.settings.set(r.name, settings)
+        self.profile_cache.pop(r.name, None)
+        parts = []
+        if settings.profiles or r.cfg.profiles:
+            parts.append(f"profile: {r.profiles}")
+        if settings.memory_args() or settings.jvm_args:
+            parts.append(" ".join(settings.memory_args() + settings.jvm_args))
+        parts.append("bez testów" if skips_tests(r.build_args()) else "z testami")
+        r.log.write(f"[jmr] Ustawienia zapisane: {', '.join(parts)}")
+        hint = " Zastosują się po restarcie." if r.active else ""
+        self.notice(f"Zapisano ustawienia {r.name}.{hint}")
 
     def hello(self) -> dict[str, Any]:
         return {
@@ -187,7 +221,15 @@ class Server:
             self.notice(f"Nieznana komenda: {cmd!r}", "error")
             return
         r = self._runner(key)
-        if cmd == "start" and r:
+        if cmd == "configure":
+            if r is None:
+                self.notice(f"Ustawienia można zmieniać tylko dla serwisów ({key})", "error")
+                return
+            try:
+                self.configure(r, msg.get("settings"))
+            except SettingsError as e:
+                self.notice(str(e), "error")
+        elif cmd == "start" and r:
             if not r.start(build=bool(msg.get("build", True))):
                 self.notice(f"{r.name} już działa", "warning")
         elif cmd == "stop" and r:
