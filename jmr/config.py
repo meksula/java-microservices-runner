@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 try:
@@ -40,12 +40,20 @@ class Config:
     local_only: bool = True
     git_jobs: int = 4
     scan_depth: int = 2
+    run_variants: bool = True
     services: dict[str, ServiceConfig] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     path: Path | None = None
 
-    def service(self, name: str) -> ServiceConfig:
-        return self.services.get(name) or ServiceConfig()
+    def service(self, name: str, base: str | None = None) -> ServiceConfig:
+        """Settings of a service. A run-configuration variant without its own section uses its service's,
+        except profiles and port: those come from the run configuration."""
+        own = self.services.get(name)
+        if own is not None:
+            return own
+        if base and base != name and base in self.services:
+            return replace(self.services[base], profiles=None, port=None)
+        return ServiceConfig()
 
 
 def load_config(root: Path) -> Config:
@@ -80,6 +88,7 @@ def load_config(root: Path) -> Config:
     cfg.local_only = bool(general.get("local_only", cfg.local_only))
     cfg.git_jobs = max(1, int(general.get("git_jobs", cfg.git_jobs)))
     cfg.scan_depth = int(general.get("scan_depth", cfg.scan_depth))
+    cfg.run_variants = bool(general.get("run_configs", cfg.run_variants))
     cfg.jvm_args = list(general.get("jvm_args", []))
     for name, s in data.get("services", {}).items():
         cfg.services[name] = ServiceConfig(

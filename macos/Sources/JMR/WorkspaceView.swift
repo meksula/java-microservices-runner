@@ -149,6 +149,21 @@ struct NoticeBanner: View {
 
 struct SidebarView: View {
     @ObservedObject var session: WorkspaceSession
+    @State private var expanded: Set<String> = []
+
+    private func expandedBinding(_ base: String, _ variants: [Entry]) -> Binding<Bool> {
+        Binding(
+            get: { expanded.contains(base) || variants.contains { $0.key == session.selection } },
+            set: { open in
+                if open {
+                    expanded.insert(base)
+                } else {
+                    expanded.remove(base)
+                    if variants.contains(where: { $0.key == session.selection }) { session.selection = nil }
+                }
+            }
+        )
+    }
 
     var body: some View {
         List(selection: $session.selection) {
@@ -166,8 +181,19 @@ struct SidebarView: View {
             if !session.services.isEmpty {
                 GroupsSection(session: session)
                 Section("Serwisy (\(session.services.count))") {
-                    ForEach(session.services) { e in
-                        ServiceRow(session: session, entry: e).tag(e.key)
+                    ForEach(session.serviceRows) { item in
+                        switch item {
+                        case let .single(e):
+                            ServiceRow(session: session, entry: e).tag(e.key)
+                        case let .family(base, variants):
+                            DisclosureGroup(isExpanded: expandedBinding(base, variants)) {
+                                ForEach(variants) { e in
+                                    ServiceRow(session: session, entry: e, nested: true).tag(e.key)
+                                }
+                            } label: {
+                                VariantFamilyRow(session: session, base: base, variants: variants)
+                            }
+                        }
                     }
                 }
             }
@@ -190,6 +216,8 @@ struct SidebarView: View {
 struct ServiceRow: View {
     @ObservedObject var session: WorkspaceSession
     let entry: Entry
+    /// Under its service in the sidebar: show only the configuration's name.
+    var nested = false
     @State private var hover = false
     @State private var confirmKill = false
 
@@ -200,9 +228,10 @@ struct ServiceRow: View {
                 .frame(width: 16)
                 .help(entry.runsElsewhere ? "działa poza JMR" : entry.runState.label)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.name)
+                Text(nested ? entry.shortName : entry.displayName)
                     .fontWeight(entry.runState == .running ? .semibold : .regular)
                     .lineLimit(1)
+                    .help(entry.isVariant ? "Konfiguracja IntelliJ \(entry.effective?.runConfig ?? entry.shortName)" : entry.name)
                 if entry.runsElsewhere, let ext = entry.external {
                     Text("poza JMR · \(ext.source) · PID \(ext.pid)").font(.caption).foregroundStyle(.pink).lineLimit(1)
                 } else if entry.runState == .failed, !entry.message.isEmpty {
@@ -242,6 +271,54 @@ struct ServiceRow: View {
     }
 }
 
+/// Header of a service with several IntelliJ run configurations; click the arrow to list them.
+struct VariantFamilyRow: View {
+    @ObservedObject var session: WorkspaceSession
+    let base: String
+    let variants: [Entry]
+
+    private var running: Int { variants.filter { $0.runState == .running }.count }
+    private var active: [Entry] { variants.filter { $0.runState.isActive } }
+
+    private var symbol: (String, Color) {
+        if variants.contains(where: { $0.runState == .failed }) { return ("xmark.circle.fill", .red) }
+        if running > 0 { return ("circle.fill", .green) }
+        if !active.isEmpty { return ("circle.lefthalf.filled", .orange) }
+        if variants.contains(where: { $0.runsElsewhere }) { return ("circle.fill", .pink) }
+        return ("circle", .secondary)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol.0)
+                .foregroundStyle(symbol.1)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(base)
+                    .fontWeight(running > 0 ? .semibold : .regular)
+                    .lineLimit(1)
+                Text(running > 0 ? "\(running) z \(variants.count) konfiguracji działa" : "\(variants.count) konfiguracje z .run/")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            GitBadge(git: variants.first?.git)
+            if !active.isEmpty {
+                Button {
+                    active.forEach { session.stop($0.key) }
+                } label: {
+                    Image(systemName: "stop.fill").foregroundStyle(Color.red)
+                }
+                .buttonStyle(.borderless)
+                .help("Zatrzymaj wszystkie konfiguracje \(base)")
+            }
+        }
+        .padding(.vertical, 2)
+        .help("Konfiguracje uruchomieniowe IntelliJ: \(variants.map(\.shortName).joined(separator: ", "))")
+    }
+}
+
 struct SkullButton: View {
     let entry: Entry
     let external: ExternalProcess
@@ -254,13 +331,13 @@ struct SkullButton: View {
             Text("💀")
         }
         .buttonStyle(.borderless)
-        .help("\(entry.name) działa poza JMR: \(external.summary). Kliknij, żeby ubić ten proces")
+        .help("\(entry.displayName) działa poza JMR: \(external.summary). Kliknij, żeby ubić ten proces")
     }
 }
 
 extension View {
     func killConfirmation(session: WorkspaceSession, entry: Entry, isPresented: Binding<Bool>) -> some View {
-        confirmationDialog("Ubić proces \(entry.name)?", isPresented: isPresented, titleVisibility: .visible) {
+        confirmationDialog("Ubić proces \(entry.displayName)?", isPresented: isPresented, titleVisibility: .visible) {
             Button("Ubij PID \(entry.external?.pid ?? 0)", role: .destructive) { session.killExternal(entry) }
             Button("Anuluj", role: .cancel) {}
         } message: {

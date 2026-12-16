@@ -159,35 +159,51 @@ class Matcher:
     def __init__(self, services: Iterable[Service]) -> None:
         self.services = list(services)
         self.main: dict[str, str | None] = {s.name: spring_boot_main_class(s.dir) for s in self.services}
-        counts: dict[str, int] = {}
-        for m in self.main.values():
+        dirs: dict[str, set] = {}
+        for s in self.services:
+            m = self.main.get(s.name)
             if m:
-                counts[m] = counts.get(m, 0) + 1
-        self.unique_main = {m for m, n in counts.items() if n == 1}
+                dirs.setdefault(m, set()).add(s.dir)
+        self.unique_main = {m for m, d in dirs.items() if len(d) == 1}
 
     def match(self, proc: OsProcess, cwd: Callable[[int], Path | None] = process_cwd) -> tuple[Service, str] | None:
         if not proc.is_java or any(x in proc.command for x in _IGNORED):
             return None
-        best: tuple[int, Service] | None = None
+        best: list[Service] = []
+        best_depth = -1
         for s in self.services:
             target = s.dir / "target"
             if re.search(r"(?:^|[\s:;=])" + re.escape(str(target)) + r"(?:[/\\:;\s]|$)", proc.command):
                 depth = len(target.parts)
-                if best is None or depth > best[0]:
-                    best = (depth, s)
+                if depth > best_depth:
+                    best, best_depth = [s], depth
+                elif depth == best_depth:
+                    best.append(s)
         if best:
-            return best[1], "classpath"
+            return self.pick_variant(best, proc.command), "classpath"
         candidates = [s for s in self.services
                       if self.main.get(s.name) and re.search(r"(?:^|\s)" + re.escape(self.main[s.name]) + r"(?:\s|$)", proc.command)]
-        if len(candidates) == 1 and self.main[candidates[0].name] in self.unique_main:
-            return candidates[0], "klasa main"
+        if candidates and len({s.dir for s in candidates}) == 1 and self.main[candidates[0].name] in self.unique_main:
+            return self.pick_variant(candidates, proc.command), "klasa main"
         if candidates:
             wd = cwd(proc.pid)
             if wd is not None:
                 for s in sorted(candidates, key=lambda s: len(s.dir.parts), reverse=True):
                     if _within(str(wd), s.dir):
-                        return s, "klasa main + katalog"
+                        return self.pick_variant([c for c in candidates if c.dir == s.dir], proc.command), "klasa main + katalog"
         return None
+
+    @staticmethod
+    def pick_variant(services: list[Service], command: str) -> Service:
+        """Run-configuration variants share a module: tell them apart by the profiles on the command line."""
+        if len(services) == 1:
+            return services[0]
+        m = re.search(r"(?:-D|--)spring\.profiles\.active=(\S+)", command)
+        active = m.group(1).strip("'\"") if m else None
+        for s in services:
+            if active and s.run_profiles == active:
+                return s
+        return services[0]
 
 
 def own_descendants(procs: Iterable[OsProcess], root_pid: int) -> set[int]:
@@ -231,9 +247,10 @@ def scan(matcher: Matcher, port_owner: Callable[[], dict[int, list[int]]] = list
     for name, port in (expected_ports or {}).items():
         if name in found or not port:
             continue
+        taken = {e.pid for e in found.values()}
         for pid, plist in ports.items():
             p = by_pid.get(pid)
-            if port in plist and p is not None and pid not in mine and p.is_java:
+            if port in plist and p is not None and pid not in mine and pid not in taken and p.is_java:
                 found[name] = ExternalProcess(pid, p.command, guess_source(p, by_pid), "port", sorted(plist))
                 break
     return found

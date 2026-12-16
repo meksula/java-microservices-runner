@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import threading
+from contextlib import contextmanager
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -15,7 +17,7 @@ from .external import ExternalProcess, kill_external
 from .deps import LibraryBuilder, parse_missing, parse_missing_package
 from .pom import Coord
 from .settings import RunSettings, SettingsStore, apply_skip_tests, bind_args
-from .private import state_dir
+from .private import secure_dir, state_dir
 from .proc import Cancelled, LogBuffer, ProcessHolder, kill_tree, popen, run_streaming
 from .toolchain import JavaInstall, MavenInstall, detect_javas, detect_maven, java_env, local_repository, maven_for_project, pick_java
 from .workspace import Project, Service, Workspace, configured_port, scan
@@ -94,6 +96,13 @@ class Context:
     builder: LibraryBuilder | None = None
     settings: SettingsStore | None = None
     build_cache: BuildCache | None = None
+    module_locks: dict[Path, threading.Lock] = field(default_factory=dict)
+    _locks_guard: threading.Lock = field(default_factory=threading.Lock)
+
+    def module_lock(self, module_dir: Path) -> threading.Lock:
+        """One build at a time per module: run-configuration variants of a service share its target/."""
+        with self._locks_guard:
+            return self.module_locks.setdefault(module_dir, threading.Lock())
 
     @classmethod
     def create(cls, root: Path, log_to_files: bool = True) -> "Context":
@@ -141,13 +150,20 @@ class Context:
         else:
             lines.append("✗ Nie znaleziono żadnego JDK")
         lines.append(f"Serwisy ({len(ws.services)}):")
+        shown_base: set[str] = set()
         for s in ws.services:
+            if s.variant and s.base not in shown_base:
+                shown_base.add(s.base)
+                lines.append(f"  ▾ {s.base}: {len(ws.variants_of(s.base))} konfiguracji uruchomieniowych z IntelliJ")
             jv = s.project.java_version()
             java, warn = pick_java(self.javas, jv or self.config.default_java, self.config.java_homes)
             port = f":{s.config_port}" if s.config_port else ""
             lines.append(f"  • {s.name:<30} Java {jv or str(self.config.default_java) + ' (domyślnie)'}"
                          f" → {java.home if java else 'BRAK'} {port}" + (f"  ⚠ {warn}" if warn else ""))
-            if s.run_config:
+            if s.variant and s.run_config:
+                lines.append(f"      konfiguracja {s.run_config.describe(self.root)}"
+                             + (f", profile {s.run_profiles}" if s.run_profiles else ""))
+            elif s.run_config:
                 lines.append(f"      profile {s.run_profiles} z IntelliJ: {s.run_config.describe(self.root)}")
         lines.append(f"Biblioteki ({len(ws.libraries)}):")
         for p in ws.libraries:
@@ -188,7 +204,9 @@ class ServiceRunner:
         self.service = service
         self.ctx = ctx
         self.name = service.name
-        self.cfg = ctx.config.service(service.name)
+        self.cfg = ctx.config.service(service.name, service.base)
+        self.variant = service.run_config if service.variant else None
+        self.cache_name = service.base
         self.log = LogBuffer(file=(ctx.log_dir / f"{_safe(service.name)}.log") if ctx.log_dir != Path() else None)
         self.state = STOPPED
         self.ports: list[int] = []
@@ -231,20 +249,36 @@ class ServiceRunner:
                 return v
         return self.ctx.config.local_only
 
+    def run_config_jvm_args(self) -> list[str]:
+        return self.variant.jvm_args(self.service.dir) if self.variant else []
+
     def jvm_args(self) -> list[str]:
         s = self.settings
-        user = [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *s.memory_args(), *s.jvm_args]
-        return [*bind_args(self.local_only, user, self.program_args(), {**os.environ, **self.cfg.env}), *user]
+        user = [*self.ctx.config.jvm_args, *self.cfg.jvm_args, *self.run_config_jvm_args(), *s.memory_args(), *s.jvm_args]
+        return [*bind_args(self.local_only, user, self.program_args(), {**os.environ, **self.env()}), *user]
 
     def program_args(self) -> list[str]:
-        return [*self.cfg.args, *self.settings.args]
+        own = self.variant.args(self.service.dir) if self.variant else []
+        return [*own, *self.cfg.args, *self.settings.args]
+
+    def env(self) -> dict[str, str]:
+        out = self.variant.environment(self.service.dir) if self.variant else {}
+        out.update(self.cfg.env)
+        return out
+
+    def workdir(self) -> Path:
+        return (self.variant.cwd(self.service.dir) if self.variant else None) or self.service.dir
 
     def build_args(self) -> list[str]:
         return apply_skip_tests(self.ctx.config.build_args, self.settings.skip_tests)
 
     @property
     def expected_port(self) -> int | None:
-        return self.cfg.port or configured_port(self.service.dir, self.profiles) or self.service.config_port
+        if self.cfg.port:
+            return self.cfg.port
+        if self.variant and self.variant.port:
+            return self.variant.port
+        return configured_port(self.service.dir, self.profiles) or self.service.config_port
 
     @property
     def active(self) -> bool:
@@ -344,25 +378,14 @@ class ServiceRunner:
                 self._say(f"⚠ {warn}")
             if self.java is None:
                 raise BuildFailed(f"Brak JDK {major}")
-            jar = None if build else find_runnable_jar(self.service.dir)
-            sources = None
-            if build and not force:
-                jar, sources = self._up_to_date_jar()
-            if jar is None:
-                self.state = BUILDING
-                cache = self.ctx.build_cache
-                if cache:
-                    cache.forget(self.name)
-                    if sources is None:
-                        sources = self._safe_digest(lambda: cache.sources_digest(self.service.project))
-                self._build()
+            if build:
+                with self._module_build():
+                    jar = self._build_if_needed(force)
+            else:
                 jar = find_runnable_jar(self.service.dir)
                 if jar is None:
-                    raise BuildFailed(f"Build OK, ale nie znalazłem wykonywalnego jara w {self.service.dir / 'target'}")
-                if cache and sources is not None:
-                    inputs = self._safe_digest(lambda: cache.inputs(self.service.project, self._build_key(), sources))
-                    if inputs is not None:
-                        cache.record(self.name, inputs, jar)
+                    with self._module_build():
+                        jar = self._build_if_needed(force=True)
             if not run:
                 self.state = STOPPED
                 self.message = "Zbudowano"
@@ -381,6 +404,39 @@ class ServiceRunner:
             self.message = f"Błąd: {e}"
             self._say(f"✗ Nieoczekiwany błąd: {e!r}")
 
+    @contextmanager
+    def _module_build(self):
+        lock = self.ctx.module_lock(self.service.dir)
+        if not lock.acquire(blocking=False):
+            self._say("Czekam, aż skończy się build innej konfiguracji tego modułu…")
+            while not lock.acquire(timeout=0.3):
+                if self.holder.cancelled:
+                    raise Cancelled()
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _build_if_needed(self, force: bool) -> Path:
+        jar, sources = (None, None) if force else self._up_to_date_jar()
+        if jar is not None:
+            return jar
+        self.state = BUILDING
+        cache = self.ctx.build_cache
+        if cache:
+            cache.forget(self.cache_name)
+            if sources is None:
+                sources = self._safe_digest(lambda: cache.sources_digest(self.service.project))
+        self._build()
+        jar = find_runnable_jar(self.service.dir)
+        if jar is None:
+            raise BuildFailed(f"Build OK, ale nie znalazłem wykonywalnego jara w {self.service.dir / 'target'}")
+        if cache and sources is not None:
+            inputs = self._safe_digest(lambda: cache.inputs(self.service.project, self._build_key(), sources))
+            if inputs is not None:
+                cache.record(self.cache_name, inputs, jar)
+        return jar
+
     def _run_tests(self) -> None:
         summary = TestSummary()
         self.tests = summary
@@ -391,7 +447,8 @@ class ServiceRunner:
                 self._say(f"⚠ {warn}")
             if self.java is None:
                 raise BuildFailed(f"Brak JDK {major}")
-            self._build(goal="test", args=self.test_args(), on_line=summary.feed, label="Testy")
+            with self._module_build():
+                self._build(goal="test", args=self.test_args(), on_line=summary.feed, label="Testy")
             self.state = STOPPED
             self.message = f"✓ Testy: {summary.describe()}"
             self._say(self.message)
@@ -430,9 +487,9 @@ class ServiceRunner:
         inputs = self._safe_digest(lambda: cache.inputs(self.service.project, self._build_key()))
         if inputs is None:
             return None, None
-        jar, changed = cache.check(self.name, inputs)
+        jar, changed = cache.check(self.cache_name, inputs)
         if jar is not None:
-            at = cache.built_at(self.name)
+            at = cache.built_at(self.cache_name)
             when = time.strftime("%H:%M %d.%m", time.localtime(at)) if at else "?"
             self._say(f"⏭ Bez zmian od buildu z {when}, pomijam build ({jar.name})")
             self.message = "Bez zmian, build pominięty"
@@ -519,18 +576,22 @@ class ServiceRunner:
         cmd = [str(java.java), *self.jvm_args()]
         if self.profiles:
             cmd.append(f"-Dspring.profiles.active={self.profiles}")
+        if self.variant:
+            jar = self._private_copy(jar)
         cmd += ["-jar", str(jar), *self.program_args()]
         env = java_env(java)
-        env.update(self.cfg.env)
+        env.update(self.env())
         self.state = STARTING
         self.started_at = time.time()
-        if self.profiles_source and self.profiles_source not in ("ustawienia", "jmr.toml"):
+        if self.variant:
+            self._say(f"Konfiguracja IntelliJ {self.variant.describe(self.ctx.root)}")
+        elif self.profiles_source and self.profiles_source not in ("ustawienia", "jmr.toml"):
             self._say(f"Profile {self.profiles} z konfiguracji IntelliJ {self.profiles_source}")
         self._say(f"$ {' '.join(cmd)}")
         with self.holder.lock:
             if self.holder.cancelled:
                 raise Cancelled()
-            proc = popen(cmd, self.service.dir, env)
+            proc = popen(cmd, self.workdir(), env)
             self.holder.proc = proc
             self.process = proc
         assert proc.stdout is not None
@@ -562,6 +623,26 @@ class ServiceRunner:
             self.message = self.message or f"Proces zakończył się kodem {code}"
             self._say(f"✗ {self.message}")
         self.ports = []
+
+    def _private_copy(self, jar: Path) -> Path:
+        """Each variant runs its own copy of the jar, so rebuilding the module for another configuration
+        does not swap the file under a running JVM."""
+        try:
+            dest = secure_dir(state_dir(self.ctx.root) / "run") / f"{_safe(self.name)}{jar.suffix}"
+            src = jar.stat()
+            try:
+                st = dest.stat()
+                if st.st_size == src.st_size and st.st_mtime == src.st_mtime:
+                    return dest
+            except OSError:
+                pass
+            tmp = dest.with_name(dest.name + ".tmp")
+            shutil.copy2(jar, tmp)
+            tmp.replace(dest)
+            return dest
+        except OSError as e:
+            self._say(f"⚠ Nie mogę skopiować jara ({e}), uruchamiam z {jar}")
+            return jar
 
     def kill_now(self) -> None:
         p = self.holder.proc

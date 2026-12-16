@@ -73,7 +73,7 @@ struct GroupRow: View {
                 Text(group.name)
                     .fontWeight(group.allRunning ? .semibold : .regular)
                     .lineLimit(1)
-                Text(group.services.isEmpty ? "pusta" : group.services.joined(separator: ", "))
+                Text(group.services.isEmpty ? "pusta" : group.services.map(session.displayName).joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -139,7 +139,7 @@ struct ServiceGroupsMenu: View {
                 ))
             }
             if !session.groups.isEmpty { Divider() }
-            Button("Nowa grupa z \(entry.name)…") { session.newGroup(with: [entry.name]) }
+            Button("Nowa grupa z \(entry.displayName)…") { session.newGroup(with: [entry.name]) }
         }
     }
 }
@@ -245,7 +245,7 @@ struct GroupEditorView: View {
                 ForEach(session.services) { e in
                     Toggle(isOn: binding(e.name)) {
                         HStack {
-                            Text(e.name)
+                            Text(e.displayName)
                             Spacer()
                             if let p = e.portLabel { Text(p).foregroundStyle(.secondary).font(.caption.monospaced()) }
                         }

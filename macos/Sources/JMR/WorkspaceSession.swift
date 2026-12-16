@@ -68,6 +68,27 @@ final class WorkspaceSession: ObservableObject, Identifiable {
 
     var name: String { (directory as NSString).lastPathComponent }
     var services: [Entry] { entries.filter { $0.kind == .service } }
+    /// Services for the sidebar: plain ones, and run-configuration variants folded under their service.
+    var serviceRows: [ServiceRowItem] {
+        var out: [ServiceRowItem] = []
+        var index: [String: Int] = [:]
+        for e in services {
+            guard e.isVariant else {
+                out.append(.single(e))
+                continue
+            }
+            if let i = index[e.family], case let .family(base, list) = out[i] {
+                out[i] = .family(base: base, variants: list + [e])
+            } else {
+                index[e.family] = out.count
+                out.append(.family(base: e.family, variants: [e]))
+            }
+        }
+        return out
+    }
+    func displayName(_ service: String) -> String {
+        services.first { $0.name == service }?.displayName ?? service
+    }
     var libraries: [Entry] { entries.filter { $0.kind == .library } }
     var selectedEntry: Entry? { entries.first { $0.key == selection } }
     var selectedGroup: ServiceGroup? { groups.first { $0.key == selection } }
@@ -232,5 +253,17 @@ final class WorkspaceSession: ObservableObject, Identifiable {
         exitHandlers.append(done)
         appendLog("jmr", ["[app] Zatrzymuję serwisy…"])
         engine.shutdown()
+    }
+}
+
+enum ServiceRowItem: Identifiable {
+    case single(Entry)
+    case family(base: String, variants: [Entry])
+
+    var id: String {
+        switch self {
+        case let .single(e): return e.key
+        case let .family(base, _): return "var:\(base)"
+        }
     }
 }

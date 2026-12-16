@@ -19,6 +19,21 @@ def _ctx(path: str, log_to_files: bool = True):
     return Context.create(root, log_to_files=log_to_files)
 
 
+def _service(ctx, name: str, run: bool):
+    """A service by name; a service split into run-configuration variants builds and tests as its first variant."""
+    svc = ctx.workspace.service_by_name(name)
+    if svc is not None:
+        return svc
+    variants = ctx.workspace.variants_of(name)
+    if not variants:
+        return None
+    if run:
+        print(f"'{name}' ma kilka konfiguracji uruchomieniowych, wybierz jedną: "
+              + ", ".join(f"'{v.name}'" for v in variants))
+        raise SystemExit(2)
+    return variants[0]
+
+
 def cmd_ui(args) -> int:
     from .tui import JmrApp
 
@@ -46,7 +61,7 @@ def cmd_build(args) -> int:
 
     ctx = _ctx(args.dir, log_to_files=False)
     ctx.system_log.write = lambda text: print(text, flush=True)
-    svc = ctx.workspace.service_by_name(args.service)
+    svc = _service(ctx, args.service, run=args.run)
     if svc is None:
         lib = ctx.workspace.project_by_name(args.service)
         if lib is None:
@@ -74,7 +89,7 @@ def cmd_test(args) -> int:
 
     ctx = _ctx(args.dir, log_to_files=False)
     ctx.system_log.write = lambda text: print(text, flush=True)
-    svc = ctx.workspace.service_by_name(args.service)
+    svc = _service(ctx, args.service, run=False)
     if svc is None:
         print(f"Nie ma serwisu '{args.service}'. Dostępne: " + ", ".join(s.name for s in ctx.workspace.services))
         return 2

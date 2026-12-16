@@ -9,7 +9,7 @@ from typing import Any, Callable, TextIO
 
 from . import __version__
 from .external import ExternalWatch
-from .groups import GroupView
+from .groups import GroupView, start_all_targets
 from .proc import LogBuffer
 from .runner import BUILDING, FAILED, STOPPED, Context, ServiceRunner
 from .settings import RunSettings, SettingsError, SettingsStore, skips_tests
@@ -87,6 +87,8 @@ class Server:
                 "key": key,
                 "kind": "service",
                 "name": r.name,
+                "base": r.service.base,
+                "variant": r.service.variant,
                 "state": r.state,
                 "message": r.message,
                 "ports": list(r.ports),
@@ -110,6 +112,9 @@ class Server:
                     "runConfig": r.service.run_config.describe(self.ctx.root) if r.service.run_config else None,
                     "jvmArgs": r.jvm_args(),
                     "args": r.program_args(),
+                    "runConfigJvmArgs": r.run_config_jvm_args(),
+                    "env": sorted(r.env()),
+                    "workDir": str(r.workdir()),
                     "buildArgs": r.build_args(),
                     "skipTests": skips_tests(r.build_args()),
                     "localOnly": r.local_only,
@@ -425,9 +430,8 @@ class Server:
             if key == "jmr" or key[4:] in self.runners or key[4:] in self.libs:
                 self.buffer(key).clear()
         elif cmd == "start_all":
-            for x in self.runners.values():
-                if not x.active:
-                    x.start(build=bool(msg.get("build", True)))
+            for x in start_all_targets(self.runners):
+                x.start(build=bool(msg.get("build", True)))
         elif cmd == "stop_all":
             for x in self.runners.values():
                 x.stop()

@@ -32,7 +32,7 @@ struct HeaderView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: entry.statusSymbol)
                     .foregroundStyle(entry.statusColor)
-                Text(entry.kind == .system ? "JMR" : entry.name)
+                Text(entry.kind == .system ? "JMR" : entry.displayName)
                     .font(.title2.bold())
                     .textSelection(.enabled)
                 if entry.kind != .system {
@@ -122,6 +122,23 @@ struct HeaderView: View {
                 }
             }
             if entry.kind == .service, let eff = entry.effective {
+                if entry.isVariant {
+                    GridRow {
+                        label("Konfiguracja")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(eff.runConfig ?? entry.shortName).textSelection(.enabled)
+                            let extra = (eff.runConfigJvmArgs ?? []) + (eff.env ?? []).map { "$\($0)" }
+                            if !extra.isEmpty {
+                                Text(extra.joined(separator: " "))
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
                 GridRow {
                     label("Uruchamianie")
                     RunSummary(effective: eff)

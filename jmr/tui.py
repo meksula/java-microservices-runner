@@ -17,7 +17,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Header, Label, ListItem, ListView, Log, Static
 
 from .external import ExternalWatch
-from .groups import GroupView
+from .groups import GroupView, start_all_targets
 from .proc import LogBuffer
 from .vcs import FETCH, PULL, RepoSet, summarize
 from .settings import SettingsError
@@ -111,6 +111,8 @@ class JmrApp(App):
         Binding("c", "copy_log", "Kopiuj log"),
         Binding("l", "clear_log", "Wyczyść"),
         Binding("q", "quit", "Wyjście"),
+        Binding("right", "expand", "Rozwiń konfiguracje", show=False),
+        Binding("left", "collapse", "Zwiń konfiguracje", show=False),
     ]
 
     def __init__(self, ctx: Context) -> None:
@@ -127,6 +129,10 @@ class JmrApp(App):
         self.delete_armed: tuple[str, float] | None = None
         self.group_names: list[str] = []
         self.autostart: tuple[str, bool] | None = None
+        self.expanded: set[str] = set()
+
+    def variants(self, base: str) -> list[ServiceRunner]:
+        return [r for r in self.runners.values() if r.service.base == base and r.service.variant]
 
     @property
     def store(self):
@@ -143,7 +149,15 @@ class JmrApp(App):
             items.append(SectionItem(f"GRUPY ({len(self.group_names)})  g = edytuj, n = nowa"))
             items += [EntryItem(f"grp:{n}") for n in self.group_names]
         items.append(SectionItem(f"SERWISY ({len(self.runners)})"))
-        items += [EntryItem(f"svc:{n}") for n in self.runners]
+        seen: set[str] = set()
+        for name, r in self.runners.items():
+            if not r.service.variant:
+                items.append(EntryItem(f"svc:{name}"))
+            elif r.service.base not in seen:
+                seen.add(r.service.base)
+                items.append(EntryItem(f"var:{r.service.base}"))
+                if r.service.base in self.expanded:
+                    items += [EntryItem(f"svc:{v.name}") for v in self.variants(r.service.base)]
         if self.libs:
             items.append(SectionItem(f"BIBLIOTEKI ({len(self.libs)})"))
             items += [EntryItem(f"lib:{n}") for n in self.libs]
@@ -194,7 +208,9 @@ class JmrApp(App):
             self._tick()
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
-        if isinstance(event.item, EntryItem) and event.item.key.startswith("svc:"):
+        if isinstance(event.item, EntryItem) and event.item.key.startswith("var:"):
+            self.toggle_variants(event.item.key[4:])
+        elif isinstance(event.item, EntryItem) and event.item.key.startswith("svc:"):
             r = self.runners[event.item.key[4:]]
             if r.active:
                 r.stop()
@@ -206,6 +222,26 @@ class JmrApp(App):
                 g.stop()
             elif g:
                 self._group_start(g.name, build=True)
+
+    def toggle_variants(self, base: str, expand: bool | None = None) -> None:
+        if expand is None:
+            expand = base not in self.expanded
+        if expand == (base in self.expanded):
+            return
+        (self.expanded.add if expand else self.expanded.discard)(base)
+        self.run_worker(self._rebuild_list(f"var:{base}"))
+
+    def action_expand(self) -> None:
+        r = self._current_runner()
+        base = self.selected[4:] if self.selected.startswith("var:") else (r.service.base if r and r.service.variant else None)
+        if base:
+            self.toggle_variants(base, expand=True)
+
+    def action_collapse(self) -> None:
+        r = self._current_runner()
+        base = self.selected[4:] if self.selected.startswith("var:") else (r.service.base if r and r.service.variant else None)
+        if base:
+            self.toggle_variants(base, expand=False)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if isinstance(self.screen, ModalScreen) and action in {b.action for b in self.BINDINGS}:
@@ -236,6 +272,9 @@ class JmrApp(App):
         system_copy(text)
 
     def _buffer(self, key: str) -> LogBuffer:
+        if key.startswith("var:"):
+            variants = self.variants(key[4:])
+            return next((v.log for v in variants if v.active), variants[0].log) if variants else self.ctx.system_log
         if key.startswith("svc:"):
             return self.runners[key[4:]].log
         if key.startswith("lib:"):
@@ -265,13 +304,38 @@ class JmrApp(App):
             if g.missing:
                 t.append(" ?", style="yellow")
             return t
+        if key.startswith("var:"):
+            base = key[4:]
+            variants = self.variants(base)
+            running = sum(v.state == RUNNING for v in variants)
+            if any(v.state == FAILED for v in variants):
+                icon, color = "✗", "red"
+            elif running:
+                icon, color = "●", "green"
+            elif any(v.active for v in variants):
+                icon, color = "◐", "yellow"
+            elif any(v.external for v in variants):
+                icon, color = EXTERNAL_STYLE[:2]
+            else:
+                icon, color = "○", "grey50"
+            t = Text()
+            t.append("▾ " if base in self.expanded else "▸ ", style="bold")
+            t.append(f"{icon} ", style=color)
+            t.append(f"{base[:24]:<24}", style="bold" if running else "")
+            t.append(f" {running}/{len(variants)} konf.", style="green" if running else "grey50")
+            return t
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
             foreign = r.external is not None and not r.active
             icon, color, _ = EXTERNAL_STYLE if foreign else STATE_STYLE[r.state]
             t = Text()
-            t.append(f"{icon} ", style=color)
-            t.append(f"{r.name[:28]:<28}", style="bold" if r.state == RUNNING else "")
+            if r.service.variant:
+                t.append("  ↳ ", style="grey50")
+                t.append(f"{icon} ", style=color)
+                t.append(f"{r.service.variant[:24]:<24}", style="bold" if r.state == RUNNING else "")
+            else:
+                t.append(f"{icon} ", style=color)
+                t.append(f"{r.name[:28]:<28}", style="bold" if r.state == RUNNING else "")
             if r.port:
                 t.append(f" :{r.port}", style="bold green")
             elif foreign and r.external.ports:
@@ -311,9 +375,28 @@ class JmrApp(App):
                 t.append("\n'g' = dodaj serwisy", style="grey50")
             t.append("\ns/x/r = start/stop/restart grupy, o = tylko ta grupa, g = edytuj, d d = usuń", style="grey50")
             return t
+        if key.startswith("var:"):
+            variants = self.variants(key[4:])
+            t.append(f"{key[4:]}: ", style="bold")
+            t.append(f"{len(variants)} konfiguracji uruchomieniowych z IntelliJ (.run/)")
+            for v in variants:
+                icon, color, label = EXTERNAL_STYLE if v.external and not v.active else STATE_STYLE[v.state]
+                t.append(f"\n {icon} ", style=color)
+                t.append(f"{v.service.variant}  ")
+                port = v.port or v.expected_port
+                t.append(label + (f" :{port}" if port else "") + (f"  profile: {v.profiles}" if v.profiles else ""),
+                         style="grey50")
+            t.append("\nEnter/→ = rozwiń, ← = zwiń. Start, ustawienia i grupy osobno dla każdej konfiguracji.",
+                     style="grey50")
+            t.append("\nx = zatrzymaj wszystkie konfiguracje", style="grey50")
+            return t
         if key.startswith("svc:"):
             r = self.runners[key[4:]]
             _, color, label = EXTERNAL_STYLE if r.external and not r.active else STATE_STYLE[r.state]
+            if r.variant:
+                t.append("Konfiguracja: ", style="bold")
+                t.append(r.variant.describe(self.ctx.root))
+                t.append("\n")
             t.append("Stan: ")
             t.append(label, style=f"bold {color}")
             if r.message:
@@ -411,6 +494,8 @@ class JmrApp(App):
         self.query_one("#details", Static).update(self._details())
         buf = self._buffer(self.selected)
         title = self.selected.split(":", 1)[-1] if ":" in self.selected else "JMR"
+        if self.selected.startswith("var:"):
+            title = f"{title} · log {next((v.service.variant for v in self.variants(title) if v.log is buf), '')}"
         if self.selected.startswith("grp:"):
             title = f"grupa {title} · log JMR"
         file = f"   {buf.file}" if buf.file else ""
@@ -427,6 +512,12 @@ class JmrApp(App):
         if self.selected.startswith("svc:"):
             return self.runners[self.selected[4:]]
         return None
+
+    def _need_variant(self) -> bool:
+        if self.selected.startswith("var:"):
+            self.notify("Wybierz konfigurację (Enter rozwija listę)", severity="warning")
+            return True
+        return False
 
     def _current_group(self) -> GroupView | None:
         return self.group(self.selected[4:]) if self.selected.startswith("grp:") else None
@@ -449,6 +540,8 @@ class JmrApp(App):
             self.notify(f"Grupa {g.name} już działa", severity="warning")
 
     def action_start(self) -> None:
+        if self._need_variant():
+            return
         if self.selected.startswith("grp:"):
             self._group_start(self.selected[4:], build=True)
             return
@@ -457,6 +550,8 @@ class JmrApp(App):
             self.notify(f"{r.name} już działa", severity="warning")
 
     def action_start_fast(self) -> None:
+        if self._need_variant():
+            return
         if self.selected.startswith("grp:"):
             self._group_start(self.selected[4:], build=False)
             return
@@ -478,6 +573,10 @@ class JmrApp(App):
             self.notify("'o' działa na grupie: uruchamia ją i zatrzymuje resztę", severity="warning")
 
     def action_stop(self) -> None:
+        if self.selected.startswith("var:"):
+            for v in self.variants(self.selected[4:]):
+                v.stop()
+            return
         g = self._current_group()
         if g:
             stopped = g.stop()
@@ -497,7 +596,7 @@ class JmrApp(App):
             r.restart(build=True)
 
     def action_group(self) -> None:
-        if self.store is None:
+        if self.store is None or self._need_variant():
             return
         if self.selected.startswith("svc:"):
             name = self.selected[4:]
@@ -564,6 +663,8 @@ class JmrApp(App):
             self.run_worker(self._rebuild_list())
 
     def action_build(self) -> None:
+        if self._need_variant():
+            return
         r = self._current_runner()
         if r:
             if not r.build_only():
@@ -620,9 +721,8 @@ class JmrApp(App):
         threading.Thread(target=go, daemon=True).start()
 
     def action_start_all(self) -> None:
-        for r in self.runners.values():
-            if not r.active:
-                r.start(build=True)
+        for r in start_all_targets(self.runners):
+            r.start(build=True)
 
     def action_stop_all(self) -> None:
         for r in self.runners.values():

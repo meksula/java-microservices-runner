@@ -20,7 +20,7 @@ struct RunSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Ustawienia uruchamiania: \(entry.name)").font(.headline)
+            Text("Ustawienia uruchamiania: \(entry.displayName)").font(.headline)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Profile Springa").fontWeight(.medium)
@@ -200,9 +200,9 @@ struct RunSettingsView: View {
         if localOnly { java.append("-Dserver.address=127.0.0.1") }
         if let xms = s.xms { java.append("-Xms\(xms)") }
         if let xmx = s.xmx { java.append("-Xmx\(xmx)") }
-        java += s.jvmArgs
+        java += (entry.effective?.runConfigJvmArgs ?? []) + s.jvmArgs
         if let p = s.profiles ?? entry.effective?.tomlProfiles ?? entry.effective?.runProfiles { java.append("-Dspring.profiles.active=\(p)") }
-        java += ["-jar", "\(entry.name).jar"] + s.args
+        java += ["-jar", "\(entry.family).jar"] + s.args
         let mvn = "mvn package" + (skipTests ? " -DskipTests" : "")
         return "\(mvn)\n\(java.joined(separator: " "))"
     }

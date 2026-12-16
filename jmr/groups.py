@@ -68,3 +68,20 @@ class GroupView:
     def to_json(self) -> dict:
         return {"name": self.name, "services": list(self.members), "missing": list(self.missing),
                 "running": self.running, "active": self.active, "failed": self.failed, "external": self.external}
+
+
+def start_all_targets(runners: dict[str, ServiceRunner]) -> list[ServiceRunner]:
+    """What "start all" starts: every idle service, but only one run configuration per service
+    (the first, unless one of them is already active), because variants usually share a port."""
+    busy = {r.service.base for r in runners.values() if r.service.variant and r.active}
+    out: list[ServiceRunner] = []
+    seen: set[str] = set()
+    for r in runners.values():
+        if r.active:
+            continue
+        if r.service.variant:
+            if r.service.base in busy or r.service.base in seen:
+                continue
+            seen.add(r.service.base)
+        out.append(r)
+    return out
