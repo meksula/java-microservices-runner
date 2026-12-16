@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .pom import Coord, Pom
+from .private import open_private, state_dir
 from .workspace import Project, Workspace
 
 CACHE_FILE = "build-cache.json"
@@ -101,9 +102,10 @@ class BuildCache:
         if not self.persist:
             return
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            state_dir(self.path.parent.parent)
             tmp = self.path.with_name(f"{CACHE_FILE}.{os.getpid()}.{threading.get_ident()}.tmp")
-            tmp.write_text(json.dumps(self.data, indent=1, sort_keys=True), encoding="utf-8")
+            with open_private(tmp, "w") as f:
+                f.write(json.dumps(self.data, indent=1, sort_keys=True))
             os.replace(tmp, self.path)
         except OSError:
             pass

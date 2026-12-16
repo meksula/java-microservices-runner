@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked engine dependencies (hash-checked, like jmr.sh)
-        run: pip install --require-hashes --only-binary :all: -r requirements.lock
+        run: pip install --require-hashes --only-binary ":all:" -r requirements.lock
       - run: pip install -e '.[test]'
       - run: pytest -q
 
