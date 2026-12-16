@@ -164,3 +164,15 @@ def test_remote_hosts_hide_credentials(tmp_path):
 
 def test_option_like_revision_is_rejected(tmp_path):
     assert pom_version_at(tmp_path, "--output=/tmp/x", "pom.xml") is None
+
+
+def test_redact_is_linear_on_long_lines():
+    import time
+
+    lines = ["/Users/dev/.m2/repository/" + "pl/acme/some-lib-1.0." * 8000,
+             "-D" + "a." * 40000, "-" + "a-" * 40000, "A_" * 40000, "x" * 200_000]
+    start = time.monotonic()
+    for line in lines:
+        assert redact(line) == line
+    assert time.monotonic() - start < 2
+    assert redact("-Dx.password=1 " * 3 + "z" * 50_000).startswith("-Dx.password=*** -Dx.password=***")
