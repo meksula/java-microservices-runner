@@ -57,7 +57,12 @@ def java_candidate_dirs() -> list[tuple[str, str]]:
     java_on_path = shutil.which("java")
     if java_on_path:
         real = Path(os.path.realpath(java_on_path))
-        pats.append((str(real.parent.parent), "PATH"))
+        if sys.platform == "darwin" and real == Path("/usr/bin/java"):
+            home = _macos_java_home()
+            if home:
+                pats.append((home, "PATH (/usr/libexec/java_home)"))
+        else:
+            pats.append((str(real.parent.parent), "PATH"))
     unix = [
         "/usr/lib/jvm/*",
         "/usr/java/*",
@@ -88,6 +93,21 @@ def java_candidate_dirs() -> list[tuple[str, str]]:
     return pats
 
 
+def _macos_java_home() -> str | None:
+    """/usr/bin/java on macOS is only a launcher stub; ask the system where the default JDK lives."""
+    try:
+        out = subprocess.run(["/usr/libexec/java_home"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    home = out.stdout.strip()
+    return home if out.returncode == 0 and home else None
+
+
+def is_jdk_home(home: Path) -> bool:
+    """A real JDK, not a launcher stub such as macOS /usr/bin/java (JAVA_HOME=/usr makes it exec itself forever)."""
+    return any((home / rel).is_file() for rel in ("release", "lib/modules", "jre/lib/rt.jar", "lib/rt.jar"))
+
+
 def _read_release(home: Path) -> str | None:
     rel = home / "release"
     try:
@@ -112,7 +132,7 @@ def inspect_java_home(home: Path, source: str = "") -> JavaInstall | None:
     home = Path(home)
     java = home / "bin" / f"java{EXE}"
     javac = home / "bin" / f"javac{EXE}"
-    if not java.is_file() or not javac.is_file():
+    if not java.is_file() or not javac.is_file() or not is_jdk_home(home):
         return None
     version = _read_release(home) or _version_from_binary(java)
     major = parse_java_major(version)
