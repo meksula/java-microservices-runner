@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
 import signal
 import subprocess
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Callable
@@ -169,6 +171,47 @@ class ProcessHolder:
             self.proc = None
 
 
+EXIT_GRACE = 3.0
+_EOF = object()
+
+
+def _pump(proc: subprocess.Popen, on_line: Callable[[str], None], grace: float = EXIT_GRACE) -> int:
+    """Streams the process's output until it exits.
+
+    Does not wait for end of output: a background process started by the build (a compiler daemon,
+    a server started by a plugin) inherits the pipe and would keep it open after Maven has finished.
+    """
+    lines: queue.Queue = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        lines.put(_EOF)
+
+    threading.Thread(target=reader, daemon=True, name="jmr-pipe").start()
+    deadline = None
+    while True:
+        try:
+            item = lines.get(timeout=0.2)
+        except queue.Empty:
+            item = None
+        if item is _EOF:
+            break
+        if item is not None:
+            on_line(item.rstrip("\r\n"))
+            continue
+        if deadline is None and proc.poll() is not None:
+            deadline = time.monotonic() + grace
+        if deadline is not None and time.monotonic() > deadline:
+            on_line(f"[jmr] Proces zakończony (kod {proc.returncode}), ale jego wyjście trzyma otwarte inny proces "
+                    "uruchomiony przez build (np. demon kompilatora), nie czekam na niego")
+            break
+    return proc.wait()
+
+
 def run_streaming(
     cmd: list[str],
     cwd: Path,
@@ -185,9 +228,7 @@ def run_streaming(
             if holder.cancelled:
                 kill_tree(proc)
     assert proc.stdout is not None
-    for line in proc.stdout:
-        on_line(line.rstrip("\r\n"))
-    code = proc.wait()
+    code = _pump(proc, on_line)
     if holder:
         with holder.lock:
             holder.proc = None

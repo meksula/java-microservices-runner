@@ -128,3 +128,19 @@ def test_scan_and_jar(tmp_path):
         with zipfile.ZipFile(t / name, "w") as z:
             z.writestr("META-INF/MANIFEST.MF", mf)
     assert find_runnable_jar(svc).name == "svc-1.jar"
+
+
+def test_run_streaming_returns_when_a_background_child_keeps_the_pipe(tmp_path):
+    import sys
+    import time
+
+    from jmr.proc import run_streaming
+
+    script = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); print('built', flush=True); sys.exit(3)"
+    lines = []
+    start = time.monotonic()
+    code = run_streaming([sys.executable, "-c", script], tmp_path, dict(__import__("os").environ), lines.append)
+    assert code == 3
+    assert lines[0] == "built"
+    assert "nie czekam" in lines[-1]
+    assert time.monotonic() - start < 15
