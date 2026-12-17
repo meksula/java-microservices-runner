@@ -144,3 +144,22 @@ def test_run_streaming_returns_when_a_background_child_keeps_the_pipe(tmp_path):
     assert lines[0] == "built"
     assert "nie czekam" in lines[-1]
     assert time.monotonic() - start < 15
+
+
+def test_launcher_stub_is_not_a_jdk(tmp_path):
+    from jmr.toolchain import inspect_java_home
+
+    def fake(home, release=True):
+        (home / "bin").mkdir(parents=True)
+        for exe in ("java", "javac"):
+            (home / "bin" / exe).write_text("#!/bin/sh\n")
+            (home / "bin" / exe).chmod(0o755)
+        if release:
+            (home / "release").write_text('JAVA_VERSION="25.0.1"\n')
+
+    stub = tmp_path / "usr"
+    fake(stub, release=False)
+    assert inspect_java_home(stub, "PATH") is None
+    jdk = tmp_path / "jdk-25"
+    fake(jdk)
+    assert inspect_java_home(jdk, "skan").major == 25
